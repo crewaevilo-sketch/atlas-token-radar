@@ -1,16 +1,21 @@
 <!doctype html>
-<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>ATLAS — Token Launch Radar</title><link rel="stylesheet" href="styles.css"></head>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>ATLAS · Token launch radar</title><link rel="stylesheet" href="styles.css"></head>
 <body>
-<header class="mast" id="mast"></header>
-<section class="kpis" id="kpis" aria-label="Summary"></section>
-<section class="card lcard" id="ledger-card" aria-label="Universe ledger"></section>
-<section class="card acard" aria-label="Atlas"><div class="ch" id="atlas-head"></div><svg id="atlas" viewBox="0 0 1380 264" width="1380" height="264" role="img" aria-label="Pre-token valuation atlas"></svg></section>
-<section class="cmpt" id="compare-tray" hidden aria-label="Comparison"></section>
-<nav class="ctrls" id="controls" aria-label="Filters"></nav>
-<main class="card bcard"><div class="bbar" id="board-bar"></div><div class="twrap" id="table-wrap" tabindex="0" role="region" aria-labelledby="board-cap"></div><div class="sr" id="sort-status" role="status" aria-live="polite"></div></main>
-<footer class="foot" id="foot"></footer>
-<dialog id="detail-dlg" closedby="any" aria-labelledby="dlg-title"></dialog>
-<dialog id="notranked-dlg" closedby="any" aria-labelledby="nr-title"></dialog>
-<dialog id="assump-dlg" class="dsm" closedby="any" aria-labelledby="as-title"></dialog>
-<script src="../data.js"></script><script src="engine.js"></script><script src="app.js"></script>
-</body></html>
+<header><div class="wrap line">
+<svg width="36" height="36" viewBox="0 0 36 36" aria-hidden="true" fill="none" stroke="#9be4c8"><circle cx="18" cy="18" r="15"/><path d="M18 0v6m0 24v6M0 18h6m24 0h6M10 26l5-11 11-5-5 11Z"/><path fill="#9be4c8" d="m15 15 11-5-5 11Z"/></svg>
+<b>ATLAS</b><h1>Token launch radar</h1><span id="date"></span><nav id="tools" class="line"></nav>
+</div></header>
+<main class="wrap">
+<section id="overview" aria-label="Snapshot evidence"><p role="status">Fitting the snapshot and checking the board…</p></section>
+<div id="checks"></div>
+<section id="compare" aria-label="Comparison" hidden></section>
+<section aria-label="Ranked protocols" id="board">
+<div id="insight"></div><div id="bar" class="line"></div><div id="controls" class="line"></div>
+<div id="results" class="scroll" role="region" aria-label="Ranking" tabindex="0"></div>
+<div id="end" class="line"></div><span id="announce" class="sr" role="status"></span>
+</section>
+<footer id="foot"></footer></main>
+<dialog id="sheet" aria-labelledby="title" closedby="any"></dialog>
+<noscript>Enable JavaScript to calculate the board locally.</noscript>
+<script src="../data.js"></script><script src="engine.js"></script><script src="app.js"></script></body></html>

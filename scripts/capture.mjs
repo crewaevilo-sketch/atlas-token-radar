@@ -1,16 +1,16 @@
 // Headless Chromium CDP audit and screenshot capture.
 import { spawn } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { mkdirSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
-import http from 'node:http';
-import { extname, join } from 'node:path';
+import { mkdirSync, mkdtempSync, rmSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
+import assert from 'node:assert/strict';
+import {tmpdir} from 'node:os';
+import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const PROJ = fileURLToPath(new URL('..', import.meta.url));
 const OUT = join(PROJ, 'out');
 const RAW = join(PROJ, 'notes', 'raw-shots');
 const browserPath = process.env.ATLAS_BROWSER || '/Applications/Brave Browser.app/Contents/MacOS/Brave Browser';
-const MIME = { '.html': 'text/html; charset=utf-8', '.css': 'text/css; charset=utf-8', '.js': 'application/javascript; charset=utf-8', '.json': 'application/json' };
 
 mkdirSync(RAW, { recursive: true });
 
@@ -21,26 +21,13 @@ const hashes = readdirSync(dashDir).filter((f) => !f.startsWith('.')).sort().map
   return `${h}  dashboard/${f}`;
 });
 
-// Start local static server on ephemeral port
-const srv = http.createServer((req, res) => {
-  const clean = (req.url || '/').split('?')[0].split('#')[0];
-  if (clean === '/favicon.ico') { res.writeHead(204); res.end(); return; }
-  const file = join(OUT, clean === '/' ? 'dashboard/index.html' : clean.replace(/^\/+/, ''));
-  try {
-    const data = readFileSync(file);
-    res.writeHead(200, { 'Content-Type': MIME[extname(file)] || 'application/octet-stream' });
-    res.end(data);
-  } catch {
-    res.writeHead(404); res.end('not found');
-  }
-});
-await new Promise((r) => srv.listen(0, '127.0.0.1', r));
-const port = srv.address().port;
-const baseUrl = `http://127.0.0.1:${port}/dashboard/index.html`;
-
+const baseUrl = new URL('../out/dashboard/index.html', import.meta.url).href;
+for(const f of readdirSync(dashDir).filter(f=>!f.startsWith('.'))){
+ if(!readFileSync(join(OUT,'dashboard',f)).equals(readFileSync(join(dashDir,f))))throw Error('Rebuild before capture: '+f);
+}
 // Launch headless Brave with remote debugging
 const dbgPort = 9222 + Math.floor(Math.random() * 500);
-const userDir = `/tmp/atlas-brave-${process.pid}`;
+const userDir = mkdtempSync(join(tmpdir(),'atlas-'));
 const chrome = spawn(browserPath, [
   '--headless=new', '--disable-gpu', '--no-first-run', '--no-default-browser-check',
   '--disable-extensions', '--disable-background-networking', '--hide-scrollbars',
@@ -74,8 +61,10 @@ ws.onmessage = (ev) => {
     pending.delete(msg.id);
     if (msg.error) rej(new Error(msg.error.message));
     else res(msg.result);
+  } else if (msg.method === 'Network.requestWillBeSent' && /^https?:/i.test(msg.params.request.url)){
+    errors.push('Network access from page');
   } else if (msg.method === 'Runtime.exceptionThrown') {
-    errors.push('EXC: ' + (msg.params.exceptionDetails?.text || JSON.stringify(msg.params)));
+    errors.push('EXC: ' + (msg.params.exceptionDetails?.exception?.description || JSON.stringify(msg.params)));
   } else if (msg.method === 'Log.entryAdded' && msg.params.entry?.level === 'error') {
     errors.push('LOG: ' + msg.params.entry.text);
   }
@@ -97,7 +86,12 @@ async function setView(w, h) {
 }
 async function goto(url) {
   await send('Page.navigate', { url });
-  await new Promise((r) => setTimeout(r, 600));
+  for(let i=0;i<60;i++){
+    await new Promise(r=>setTimeout(r,150));
+    if(await ev("document.readyState==='complete' && !!document.querySelector('.board')")) return;
+    if(errors.length)throw Error(errors.join(' '));
+  }
+  throw Error('Board did not load');
 }
 async function snapPng(filename, clipH) {
   const res = await send('Page.captureScreenshot', {
@@ -109,160 +103,122 @@ async function snapPng(filename, clipH) {
   return buf.length;
 }
 
-try {
-  await send('Page.enable');
-  await send('Runtime.enable');
-  await send('Log.enable');
 
-  // 1) Load default Cover & inspect layout + fonts + overflow
-  await setView(1440, 1440);
-  await goto(baseUrl);
-  const coverAudit = await ev(`(() => {
-    const doc = document.documentElement;
-    const foot = document.getElementById('foot').getBoundingClientRect();
-    const kpiSub = parseFloat(getComputedStyle(document.querySelector('.kpi .sub')).fontSize);
-    const gbFont = parseFloat(getComputedStyle(document.querySelector('.gb')).fontSize);
-    const tblFont = parseFloat(getComputedStyle(document.querySelector('table.g')).fontSize);
-    const chksText = document.querySelector('.chks').innerText;
-    const labels = [...document.querySelectorAll('#atlas text.lb')].map((t) => {
-      const b = t.getBoundingClientRect();
-      return { text: t.textContent, x1: b.left, y1: b.top, x2: b.right, y2: b.bottom };
-    });
-    let domCollisions = 0;
-    for (let i = 0; i < labels.length; i++) for (let j = i + 1; j < labels.length; j++) {
-      const a = labels[i], b = labels[j];
-      if (!(a.x2 < b.x1 || a.x1 > b.x2 || a.y2 < b.y1 || a.y1 > b.y2)) domCollisions++;
-    }
-    const truncated = [...document.querySelectorAll('table.g tbody .pn')].filter((el) => el.scrollWidth > el.clientWidth + 1).map((el) => el.textContent);
-    const anchors = ['NEVER RANKED','152','BREAK-EVEN FARMING','T-bill carry','P10','Huber','LOO','WF k=1','OOT 80%','placebos','record no token','10/10 self-checks'];
-    const txt = document.body.innerText;
-    const missingAnchors = anchors.filter((a) => !txt.includes(a));
-    return {
-      overflowX1440: doc.scrollWidth - doc.clientWidth,
-      contentHeight: Math.ceil(foot.bottom + 12),
-      kpiSub, gbFont, tblFont,
-      labelCount: labels.length, domCollisions, truncated,
-      chksText, missingAnchors,
-      rowCount: document.querySelectorAll('table.g tbody tr').length,
-    };
-  })()`);
-  console.log('COVER AUDIT:', JSON.stringify(coverAudit, null, 2));
-
-  // Capture 1-board.png at exact flush height (capped <= 1440)
-  const h1 = Math.min(1440, Math.max(800, coverAudit.contentHeight));
-  await setView(1440, h1);
-  const b1 = await snapPng('1-board.png', h1);
-  console.log(`Captured 1-board.png: 1440x${h1} (${b1} B raw)`);
-
-  // Check 1280px responsiveness (0px horizontal overflow)
-  await setView(1280, 900);
-  const ov1280 = await ev(`document.documentElement.scrollWidth - document.documentElement.clientWidth`);
-  console.log('1280px overflowX:', ov1280);
-
-  // 2) Test interactive flows (sort, not-ranked dialog, assumptions dialog, detail + what-if sliders)
-  await setView(1440, 1080);
-  await goto(baseUrl);
-  const intAudit = await ev(`(() => {
-    // Test sort header click
-    document.querySelector('th button[data-key="be"]').click();
-    const sortAttr = document.querySelector('th[aria-sort]')?.getAttribute('aria-sort');
-    const firstSorted = document.querySelector('table.g tbody tr .pn')?.textContent;
-    // Test Not Ranked dialog
-    document.querySelector('[data-act="open-nr"]').click();
-    const nrOpen = document.getElementById('notranked-dlg').open;
-    const nrRows = document.querySelectorAll('#notranked-dlg tbody tr').length;
-    document.getElementById('notranked-dlg').close();
-    // Test Assumptions dialog
-    document.querySelector('[data-act="open-as"]').click();
-    const asOpen = document.getElementById('assump-dlg').open;
-    document.getElementById('assump-dlg').close();
-    // Reset
-    document.querySelector('[data-act="reset"]').click();
-    // Open Drakewell detail dialog via table/atlas click dispatch
-    const el = document.querySelector('[data-act="open-detail"][data-slug="drakewell"]');
-    if (el) el.dispatchEvent(new MouseEvent('click', { bubbles: true }));
-    return { sortAttr, firstSorted, nrOpen, nrRows, asOpen, drakeOpen: document.getElementById('detail-dlg').open };
-  })()`);
-  console.log('INTERACTION AUDIT:', JSON.stringify(intAudit));
-
-  // Exercise native keyboard activation and consecutive input events.
-  await ev(`document.getElementById('detail-dlg').close(); document.querySelector('[data-set="q"]').focus()`);
-  await send('Input.insertText', { text: 'Dra' });
-  await send('Input.insertText', { text: 'kewell' });
-  const keyboardSearch = await ev(`(() => {
-    const input = document.querySelector('[data-set="q"]');
-    const names = [...document.querySelectorAll('table.g .pn')];
-    const pass = document.activeElement === input && input.value === 'Drakewell' &&
-      names.length === 1 && names[0].textContent === 'Drakewell';
-    names[0]?.focus();
-    return pass;
-  })()`);
-  await send('Input.dispatchKeyEvent', { type: 'keyDown', key: ' ', code: 'Space', text: ' ', windowsVirtualKeyCode: 32 });
-  await send('Input.dispatchKeyEvent', { type: 'keyUp', key: ' ', code: 'Space', windowsVirtualKeyCode: 32 });
-  const keyboardDetail = await ev(`document.getElementById('detail-dlg').open`);
-  console.log('KEYBOARD AUDIT:', { keyboardSearch, keyboardDetail });
-
-
-  // 3) Capture 2-detail.png on Drakewell (#60, LEAN, Arbitrum cheapest of 3 chains, +$309 Base)
-  await setView(1440, 1080);
-  await goto(baseUrl + '#p=drakewell');
-  const detailAudit = await ev(`(() => {
-    const dlg = document.getElementById('detail-dlg');
-    const db = dlg.querySelector('.db');
-    const before = document.getElementById('wi-res').textContent;
-    const tvlSl = document.getElementById('wi-tvl');
-    tvlSl.value = '1.8'; tvlSl.dispatchEvent(new Event('input', { bubbles: true }));
-    const after = document.getElementById('wi-res').textContent;
-    const rect = dlg.getBoundingClientRect();
-    return {
-      open: dlg.open,
-      dialogW: Math.round(rect.width), dialogH: Math.round(rect.height),
-      scrollOverflowY: db.scrollHeight - db.clientHeight,
-      whatIfChanged: before !== after, before, after,
-    };
-  })()`);
-  console.log('DETAIL AUDIT:', JSON.stringify(detailAudit));
-  const h2 = Math.min(1100, Math.max(840, detailAudit.dialogH + 64));
-  await setView(1440, h2);
-  // Reload cleanly on #p=drakewell so What-If shows untouched exact ledger state ($17.5M / $309 / 5.7%)
-  await goto('about:blank');
-  await goto(baseUrl + '#p=drakewell');
-  const detailScroll2 = await ev(`(() => { const db = document.querySelector('#detail-dlg .db'); return db.scrollHeight - db.clientHeight; })()`);
-  console.log('DETAIL scrollOverflowY at capture height:', detailScroll2);
-  const b2 = await snapPng('2-detail.png', h2);
-  console.log(`Captured 2-detail.png: 1440x${h2} (${b2} B raw)`);
-
-  // 4) Capture 3-filtered.png (LEAN+ sorted by Best BE% + 3-protocol Compare tray)
-  await setView(1440, 1400);
-  await goto(baseUrl + '#f=grade:PASS&s=be&d=ascending&c=manifest-trade,drakewell,syncswap');
-  const filtAudit = await ev(`(() => {
-    const foot = document.getElementById('foot').getBoundingClientRect();
-    const cmpCards = document.querySelectorAll('#compare-tray .cc').length;
-    const dimCircles = document.querySelectorAll('#atlas circle.bb.dm').length;
-    const litCircles = document.querySelectorAll('#atlas circle.bb:not(.dm)').length;
-    const rows = document.querySelectorAll('table.g tbody tr').length;
-    return { contentHeight: Math.ceil(foot.bottom + 12), cmpCards, dimCircles, litCircles, rows };
-  })()`);
-  console.log('FILTERED AUDIT:', JSON.stringify(filtAudit));
-  // Hide top ledger card? No! Keep real page; check if filtered height <= 1440!
-  const h3 = Math.min(1440, Math.max(820, filtAudit.contentHeight));
-  await setView(1440, h3);
-  const b3 = await snapPng('3-filtered.png', h3);
-  console.log(`Captured 3-filtered.png: 1440x${h3} (${b3} B raw)`);
-
-  console.log('CONSOLE/PAGE ERRORS:', errors.length, errors);
-  const auditPassed = errors.length === 0 &&
-    coverAudit.overflowX1440 === 0 && ov1280 === 0 &&
-    coverAudit.domCollisions === 0 && coverAudit.truncated.length === 0 &&
-    coverAudit.missingAnchors.length === 0 && coverAudit.contentHeight <= h1 &&
-    intAudit.sortAttr === 'ascending' && intAudit.nrOpen && intAudit.asOpen && intAudit.drakeOpen &&
-    keyboardSearch && keyboardDetail &&
-    detailAudit.open && detailAudit.whatIfChanged && detailScroll2 === 0 &&
-    filtAudit.cmpCards === 3 && filtAudit.litCircles > 0 && filtAudit.contentHeight <= h3;
-  if (!auditPassed) throw new Error('Dashboard capture checks failed. See audit output above.');
-  writeFileSync(join(PROJ, 'notes', 'capture-sha256.txt'), hashes.join('\n') + '\n');
-} finally {
-  ws.close();
-  chrome.kill('SIGKILL');
-  srv.close();
+const act=async (expr)=>ev(`(()=>{const q=s=>document.querySelector(s),a=s=>[...document.querySelectorAll(s)],hit=s=>q(s).click(),input=(s,v)=>{q(s).value=v;q(s).dispatchEvent(new Event('input',{bubbles:true}))};${expr}})()`);
+const inspect=()=>act(`const sheet=q('dialog[open]');
+ return {page:document.documentElement.scrollWidth-innerWidth,
+ table:q('#results').scrollWidth-q('#results').clientWidth,
+ overflow:a((sheet?'dialog ': 'main ')+'.scroll').map(el=>el.scrollWidth-el.clientWidth),
+ height:Math.ceil(q('footer').getBoundingClientRect().bottom+5),
+ modal:sheet?sheet.scrollHeight-sheet.clientHeight:0,
+ rows:a('.board tbody tr').length,checks:q('#checks button').textContent,
+ cut:a('td .pn').filter(e=>e.scrollWidth>e.clientWidth+1).length};`);
+const jump=async hash=>{
+ await ev(`window.scrollTo(0,0);location.hash=${JSON.stringify(hash)}`);
+ await new Promise(r=>setTimeout(r,180));
+};
+const reports=[];
+async function capture(name,detail=false){
+ await setView(1440,1440);
+ const high=detail?await ev("Math.ceil(document.querySelector('dialog').getBoundingClientRect().height+60)"):(await inspect()).height;
+ const h=Math.min(1440,Math.max(810,high));
+ await setView(1440,h);
+ const r=await inspect();
+ console.log(name,h,JSON.stringify(r));reports.push([name,r,high]);
+ await snapPng(name+'.png',h);
+}
+try{
+ for(const domain of ['Page','Runtime','Log','Network'])await send(domain+'.enable');
+ await setView(1440,1200);
+ await goto(baseUrl);
+ await capture('1-board');
+ for(const w of [1280,360,390]){
+  await setView(w,900);const r=await inspect();console.log('width',w,r);
+  assert.equal(r.page,0);if(w===1280)assert.equal(r.table,0);
+  assert.equal(r.table,0,'Compact ranking should fit the viewport');
+  if(w<700){
+   const evidence=await act(`const visible=()=>!!q('.measures').offsetWidth;
+    const closed=!visible();hit('#more');const opened=visible();hit('#more');
+    return closed&&opened&&!visible()&&q('#more').ariaExpanded==='false';`);
+   assert.ok(evidence);
+  }
+  if(w===390){
+   const {data}=await send('Page.captureScreenshot',{format:'png'});
+   writeFileSync(join(RAW,'mobile.png'),Buffer.from(data,'base64'));
+  }
+ }
+ await setView(1440,1200);
+ const audit=await act(`
+  hit('[data-act=screen]');
+  const top=a('dialog[open] tbody tr'),kept=top.filter(e=>e.classList.contains('marked'));
+  const names=top.map(e=>e.cells[1].textContent);
+  const naive=SNAPSHOT.protocols.filter(p=>!p.gecko_id&&!p.symbol&&!p.mcap_usd)
+   .sort((a,b)=>b.tvl_usd-a.tvl_usd).slice(0,20).map(p=>p.name);
+  const same=JSON.stringify(names)===JSON.stringify(naive);
+  const excluded=top.filter(e=>e.cells[5].textContent==='Excluded').length;
+  kept[0].querySelector('button').click();
+  const detail=q('dialog[open] #title').textContent.includes(kept[0].cells[1].textContent);
+  q('dialog').close();
+  const wide=()=>q('th [data-v=peer]').getBoundingClientRect().width>0;
+  const compact=!wide();
+  hit('[data-act=wide]');
+  const expanded=wide()&&q('#results').scrollWidth<=q('#results').clientWidth;
+  hit('th [data-v=peer]');hit('[data-act=wide]');
+  const restored=!wide()&&!!q('th[aria-sort=ascending] [data-v=rank]');
+  return {same,excluded,detail,compact,expanded,restored};
+ `);
+ console.log('screen',audit);
+ assert.deepEqual(audit,{same:true,excluded:17,detail:true,compact:true,expanded:true,restored:true});
+ await jump('p=monarq');
+ await capture('2-detail',true);
+ await setView(1280,1050);
+ const detail1280=await inspect(); console.log('detail 1280',detail1280);
+ await act("q('dialog').close()");
+ await new Promise(r=>setTimeout(r,100));
+ await jump('grade=LEAN&s=be&c=granite,stablehodl,aftermath-aflp');
+ await capture('3-filtered');
+ const checks=await act(`
+ const chosen=a('#compare tbody tr').length===3&&a('.board input:checked').length===3&&a('.board .grade').every(e=>e.textContent==='LEAN');
+ const first=q('#compare tbody').innerText;
+ hit('[data-act="amount"][data-v="2000"]');
+ const changed=q('#compare tbody').innerText!==first;
+ hit('[data-act="reset"]');
+ hit('th [data-v="be"]');
+ const sorted=!!q('th[aria-sort=ascending] [data-v=be]');
+ hit('[data-act=excluded]');const n=a('dialog[open] tbody tr').length;q('dialog').close();
+ hit('[data-act=method]');const method=a('dialog[open] .audit span').length;q('dialog').close();
+ hit('[data-act=plot]');const plot=a('dialog[open] circle').length;q('dialog').close();
+ hit('[data-act=reset]');
+ input('[data-set=cat]','Lending');const filter=a('.board tbody tr').every(r=>r.innerText.includes('Lending'));
+ hit('[data-act=reset]');hit('.board input');const pick=a('#compare tbody tr').length===1;
+ hit('[data-act=reset]');q('[data-set=q]').focus();
+ return {chosen,changed,sorted,n,method,plot,filter,pick};`);
+ console.log('interaction',checks);
+ await send('Input.insertText',{text:'Theo Network '});
+ await send('Input.insertText',{text:'thUSD'});
+ const search=await act(`const ok=document.activeElement===q('[data-set=q]')&&a('table.board .pn').length===1;q('table.board .pn').focus();return ok;`);
+ assert.ok(search,'Keyboard search should isolate one full name and retain focus');
+ console.log('Keyboard target',await ev('document.activeElement.outerHTML'));
+ await send('Input.dispatchKeyEvent',{type:'keyDown',key:'Enter',code:'Enter',text:'\r',windowsVirtualKeyCode:13});
+ await send('Input.dispatchKeyEvent',{type:'keyUp',key:'Enter',code:'Enter',windowsVirtualKeyCode:13});
+ assert.ok(await ev('document.querySelector("dialog").open'),'Enter opens the focused protocol');
+ const sim=await act(`const open=!!q('dialog[open]'),v=()=>q('#wi-res').dataset.exact;
+ const price=v(),net=q('#sim').innerText;
+ input('#wi-c',32000);const constant=v()===price&&q('#sim').innerText!==net;
+ input('#wi-tvl',1.8);const changed=v()!==price;hit('[data-act=restore]');
+ const reset=price===v()&&net===q('#sim').innerText;
+ return {open,constant,changed,reset};`);
+ console.log('keyboard',search,'simulation',sim,'errors',errors);
+ assert.deepEqual(errors,[]);
+ assert.deepEqual(checks,{chosen:true,changed:true,sorted:true,n:568,method:10,plot:190,filter:true,pick:true});
+ assert.ok(search&&Object.values(sim).every(Boolean));
+ for(const [name,r,h] of reports){
+  assert.ok(h<=1440&&r.page===0&&r.table===0&&r.overflow.every(n=>!n)&&!r.modal&&!r.cut&&r.checks.startsWith('10/10'),name);
+ }
+ assert.ok(detail1280.overflow.every(n=>!n));
+ writeFileSync(join(PROJ,'notes','capture-sha256.txt'),hashes.join('\n')+'\n');
+} finally{
+ ws.close();chrome.kill('SIGKILL');
+ await new Promise(r=>setTimeout(r,100));
+ rmSync(userDir,{recursive:true,force:true,maxRetries:3});
 }

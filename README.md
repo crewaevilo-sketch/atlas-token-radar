@@ -1,62 +1,43 @@
-# ATLAS — Token Launch Radar (Perfect Edition)
+# ATLAS v2.3 — Token launch radar
 
 [![make.fun · token-radar-01](https://make.fun/badge/token-radar-01.svg)](https://make.fun/bounty/token-radar-01)
 [![Rank](https://make.fun/badge/token-radar-01/crewaevilo-sketch/atlas-token-radar/rank.svg)](https://make.fun/bounty/token-radar-01/leaderboard)
 [![Reward](https://make.fun/badge/token-radar-01/crewaevilo-sketch/atlas-token-radar/reward.svg)](https://make.fun/bounty/token-radar-01/leaderboard)
 
-**Visual-first + break-even-first** pre-token protocol radar built on the sealed DefiLlama snapshot (`2026-11-14`, 758 protocols, 40 watchlist slugs) with zero external runtime dependencies, zero network calls, zero hardcoded protocol names, and deterministic Node 22 execution.
+ATLAS ranks protocols by conditional market value and tests whether a hypothetical reward would cover the cost of participation. The highest-valued protocol and the lowest break-even plan are different questions. The board keeps them separate.
 
-## Architecture
+[Open the board capture](screenshots/1-board.png) · [Inspect a protocol](screenshots/2-detail.png) · [Compare at equal capital](screenshots/3-filtered.png)
 
-| File | Role | Size |
-|---|---|---|
-| [`main.ts`](main.ts) | Node 22 stdlib entrypoint: executes `dashboard/engine.js`, enforces all 7 gate constraints, writes `board.json`, `data.js`, `dashboard/`, `screenshots/`, and canonical `dossier.json` via `vendor/makefun-board.ts` | — |
-| [`dashboard/app.js`](dashboard/app.js) | Reviewer Map header (first in path order), zero-collision SVG Bubble Atlas, Universe Ledger + guardrails + 10/10 self-checks, sortable/filterable board, Side-by-Side Compare tray, native `<dialog>` Detail (Waterfall, 90% CIs, Model Card, 3-Tier Ladder, 8-Step Timeline, 4-Slider Live What-If), hash state, CSV/JSON export | 27,379 B |
-| [`dashboard/engine.js`](dashboard/engine.js) | Shared UMD-lite deterministic engine (Node 22 + browser): 6-lane classifier, pre-specified Ridge M3 + Hat-matrix LOO + Nested 10-fold CV + expanding WF `k=1` + Huber IRLS cross-check + 2 placebos + Out-of-Time 80% calibration + Permutation Importance + Bootstrap 90% CIs & rank intervals + pre-token family consolidation + 3-tier × 3-preset break-even farming | 21,554 B |
-| [`dashboard/styles.css`](dashboard/styles.css) | "Ledger Paper" flat-color design system (`#f6f3ec` / `#fffdf8` / `#1b1f23` / `#0f766e`), 8px grid, WCAG AA contrast (`≥ 4.5:1`), zero frameworks | 9,577 B |
-| [`dashboard/index.html`](dashboard/index.html) | Semantic HTML shell, `<svg id="atlas">` without `xmlns`, native `<dialog closedby="any">` modals | 1,414 B |
-| [`vendor/makefun-board.ts`](vendor/makefun-board.ts) | Verbatim canonical dossier builder (`makefun/dossier/v1`) | — |
+## Run offline
 
-## Key Design Decisions & Verified Results (Snapshot `2026-11-14`)
+Use Node.js 22.18 or later with the frozen DefiLlama snapshot from the [make.fun Token Radar kit](https://make.fun/bounty/token-radar-01). No package installation or network connection is required at runtime.
 
-- **Universe Accounting (`758` → `190` ranked, `0` hardcoded names):**
-  - `190` ranked (`40/40` watchlist · `17` off-list ≥ `$50M` · `133` early < `$50M`)
-  - `416` live-token protocols excluded (`TOKEN`)
-  - `152` **NEVER RANKED**: `146` infrastructure/CEX/bridge/wrapped/staked/versioned products (`INFRA`) + `6` tokenized-brand siblings automatically detected via tokenized brand stems (`SIBLING`: Solv Strategies, Manta CeDeFi, GMX Solana, Kava Mint, MetalX Swap, Flying Tulip ftUSD)
-  - `10` pre-token multi-member families (`22` protocols) consolidated at family TVL and allocated by TVL share
-- **Pre-Specified Valuation Model (`M3 Ridge λ=10`, `n=73` clean native comps, `32` dated WF steps):**
-  - `M0` (median cat ratio): LOO `×4.14` · WF `k=1 ×3.68` · OOT 80% `81.3%`
-  - `M1` (`+ ln TVL`): LOO `×2.87` · Nested 10f `×2.85` · WF `k=1 ×2.36` · OOT 80% `81.3%`
-  - `M2` (`+ 4x penalized categories`): LOO `×2.87` · Nested `×2.91` · WF `k=1 ×2.39` · OOT 80% `84.4%`
-  - **`M3` (`+ 7d growth + ln(1+age)`, ATLAS):** **LOO `×2.88` · Nested CV `×2.89` · WF `k=1` median `×2.02`, geometric mean `×2.41` · Out-of-Time 80% calibration `84.4%`** (non-circular, calibrated inside `[70%, 90%]`)
-  - **Huber IRLS cross-check:** LOO `×2.87` · WF `k=1 ×2.42` (median `×1.95`, TVL slope `0.391` vs Ridge `0.381`)
-  - **Placebo discipline:** `2/2` placebos strictly rejected (slug hash `×2.90`, slug length `×2.91`)
-  - **TVL dominance check:** Spearman `ρ = 0.90` vs TVL (`2/10` Top-10 rows differ from TVL order)
-- **Break-Even-First Farming (`3` tiers × `3` disclosed presets, `0.00` step parity):**
-  - Explicit assumptions disclosed (not from snapshot): Conservative (`6%` pool, `35%` haircut, `$30/h`, `0.8×` belief), Base (`10%`, `30%`, `$25/h`, `1.0×`), Optimistic (`15%`, `20%`, `$20/h`, `1.2×`), `5%/yr` T-bill carry, cheapest-chain gas pricing, `4` round trips, `270 min` (`4.5h`).
-  - Honest preset pass counts: **Conservative `0` · Base `22` · Optimistic `44`** → **`0 ROBUST · 22 LEAN · 22 SPEC · 146 SKIP`**. Thresholds are kept honest (never lowered); cover highlights the 3 LEAN candidates with the lowest break-even pool shares (`Manifest Trade`, `BounceBit Prime`, `Byreal`).
-  - Exact step parity across all 190 rows: cash error `< 1e-9`, minute error `0`.
-
-## Screenshots & Dossier Budget
-
-| Artifact | Dimensions | Quantized Size | PSNR vs Raw |
-|---|---|---|---|
-| [`screenshots/1-board.png`](screenshots/1-board.png) | `1440 × 1303` | `148,430 B` | `38.7 dB` |
-| [`screenshots/2-detail.png`](screenshots/2-detail.png) | `1440 × 840` | `97,538 B` | `39.2 dB` |
-| [`screenshots/3-filtered.png`](screenshots/3-filtered.png) | `1440 × 1341` | `127,161 B` | `39.8 dB` |
-
-- **Dashboard source:** `59,924 B` (`60,271 B` / `65,536 B` in dossier text, **`hasCut = false`**, all 4 files shown whole)
-- **Canonical `dossier.json`:** `559,129 B` (`546.0 KiB` / `1.5 MiB` cap)
-- **Board checksum:** `6f891d92` (verified live in browser against `window.BOARD_FINGERPRINT`)
-
-## Run & Verify
-
-```bash
-# Build board.json, data.js, dashboard/, screenshots/, and canonical dossier.json (Node 22 stdlib only)
-node main.ts --input /path/to/snapshot.json --output ./out
-
-# Run all math + end-to-end verification tests (determinism, LOO identity, parity, lint, capture-hash, dossier budget)
-ATLAS_SNAPSHOT=/path/to/snapshot.json node --test tests/atlas-math.test.mjs tests/atlas.test.mjs
+```sh
+export ATLAS_SNAPSHOT=/path/to/token-radar-01-kit/input/snapshot.json
+node main.ts --input "$ATLAS_SNAPSHOT" --output ./out
+node --test tests/*.test.mjs
 ```
 
-> *Implied value is this entry's own claim; it does not predict whether or when a token launches. "Records no token" means DefiLlama records none, never proof none exists.*
+Open `out/dashboard/index.html` directly. Select a row for the model, priced peers, capital tiers and eight costed actions. Change the six scenario inputs or compare up to three protocols at a common deposit. The plot, exclusion ledger and methods are available from the header. Export the filtered ranking as CSV or JSON.
+
+For the local capture audit, set `ATLAS_BROWSER` to a Chromium-based browser executable and run `node scripts/capture.mjs` after building. It verifies the built source, drives real controls and writes original PNGs to `notes/raw-shots/`. The shipped screenshots are palette-optimized copies. Keep each image within 512 KiB and use the original dimensions. Rebuild the dossier and rerun tests after replacing any image.
+
+## A quick audit
+
+1. Select **See why** on the cover. Start with the 20 highest TVLs among protocols with no recorded token. Inspect the reason for each of the 17 exclusions and open one of the three retained records. On a phone, choose **Show evidence** first.
+2. Select **All columns** for peer scores, chains and hourly net. Compare the first value rank with **Lowest break-even**. Each ordering answers a different question.
+3. Search for Monarq. Removing one priced family at a time gives a much smaller spread than the 80% valuation band. The first checks model sensitivity to the sample. The second reflects observed prediction errors.
+4. Change payout to 40% and then zero. Net changes while the implied market value stays fixed. Reset and change TVL to see both respond.
+
+## Reading the evidence
+
+- **Universe** — The 14 November 2026 snapshot contains 758 protocols. ATLAS covers all 40 watchlist entries, 17 additional records at or above $50M and 133 earlier records. It separates 416 token records and sets aside 146 infrastructure, exchange or product records and six possible brand siblings. The exclusion rules are heuristics. An absent record cannot establish that a token does not exist.
+- **Exceptions** — Saturn is on the required watchlist despite its wrapper label. Mezo Earn shares a brand stem with a token record. Both stay visible with a review flag and a SKIP grade. No issuer relationship is inferred solely from a name.
+- **Value** — A weighted ridge fit on 73 priced peers uses log TVL, signed weekly change, the magnitude of that change, listing maturity and sector. Ten families share their pooled estimate across 22 records by TVL. Older listings with smaller weekly moves receive more weight. The display shows a conditional value, a residual-based uncertainty band and a rank range from 200 bootstrap refits.
+- **Validation** — On 32 held-out records ordered by listing age, median miss is ×1.575 and geometric miss ×2.284. TVL alone gives ×1.659 and ×2.345. Error falls on 18 of 32 records compared with v2.2. P90 falls from ×7.671 to ×7.229 and the maximum from ×21.072 to ×20.049. The method panel shows the worst misses and the untrimmed sample. This snapshot informed model selection and cannot establish future launch accuracy.
+- **Peer status** — The ten-fold classifier uses 439 peers grouped by brand. On the fixed folds, Brier loss is 0.1512 against a training-prevalence baseline of 0.248, with AUC 0.8606 and 344/439 correct at a 0.5 threshold. Related records contribute raw TVL without their token labels. Brand matching is heuristic. This estimates how often similar protocols record a token on the snapshot date. The score does not determine valuation, reward share or launch probability.
+- **Farm plans** — The 32 ranked categories map to 21 playbooks. The entry hurdle requires net proceeds equal to at least half the modeled cost. Pro rata is the 1× case. The 2× and 3× cases are sensitivity checks. Each tier includes entry and exit friction, modeled gas, 12 weeks of opportunity cost and the value of time. All 190 selected plans lose money at 40% of the assumed base payout. At the low end of the valuation band even a full pro rata payout leaves all 190 below break-even. Verify eligibility, access and costs independently. No incentive program is confirmed by the snapshot.
+
+## Reproducibility
+
+The same [engine](dashboard/engine.js) runs from [main.ts](main.ts) and [the browser](dashboard/app.js). The browser rechecks the serialized board fingerprint, including plan text, risk flags and intervals. The [canonical builder](vendor/makefun-board.ts) is unchanged. See [audit notes](notes/audit.md) for split definitions, model limitations and package checks.

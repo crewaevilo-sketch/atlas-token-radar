@@ -1,181 +1,245 @@
-/* REVIEWER MAP
- * K1: engine.js classify() assigns lanes. main.ts and the browser share buildLedger()/toBoard(); selfTests() checks the board fingerprint.
- * K2: fitRidge() models log TVL, 7d change, log age and category; see LOO, nested CV, walkForward(), Huber, placebos, OOT coverage and bootstrap CIs.
- * K3: farmTier(), gradeFarm() and buildFarmSteps() verify 3 tiers × 3 presets, chain fees, carry, time and 8-step parity.
- * K4–K5: renderAtlas(), sortable table, detail/What-If, Compare, hash state and styles.css.
- */
-(function(){
+/* ATLAS. The browser recomputes every rank, range and farm plan from the same sealed rows as main.ts. */
+(()=>{
 'use strict';
-const D=document,E=window.AtlasEngine,C=E.fmtCompact,U=E.fmtUsd,SNAP=window.SNAPSHOT,L=E.buildLedger(SNAP),B=E.toBoard(L),FP=E.boardFingerprint(B);
-const RK=L.ranked,LC=L.laneCounts,GC=L.gradeCounts,MD=L.model,TP=L.totalProtocols,BY=Object.fromEntries(RK.map((r)=>[r.slug,r])),$=(id)=>D.getElementById(id);
-const FK=['lane','cat','chain','tvl','grade','cls','q'],FN="Implied value is this entry's own claim; it does not predict whether or when a token launches.";
-const fx=(n,d=1)=>n.toFixed(d),esc=(s)=>String(s).replace(/[&<>"']/g,(c)=>'&#'+c.charCodeAt(0)+';'),pct=(x,d=1)=>fx(x*100,d)+'%',mx=(x)=>'×'+fx(x,2);
-const f7=(v)=>v===null?'unreported':(v>.05?'+':v<-.05?'-':'')+fx(Math.abs(v))+'%',fAge=(r)=>r.ageUnknown?'age unknown':r.yrs<.2?Math.round(r.yrs*365)+'d':fx(r.yrs)+'y';
-const fBe=(v)=>!Number.isFinite(v)?'n/a':v>9.99?'diluted':pct(v),sp=(c,t)=>`<span class="${c}">${t}</span>`,dv=(c,t)=>`<div class="${c}">${t}</div>`;
-const td=(v,c='')=>`<td class="r num${c?' '+c:''}">${v}</td>`,row=(cs,c='')=>`<tr${c?` class="${c}"`:''}>${cs}</tr>`;
-const tbl=(h,b)=>`<table class="m"><thead><tr>${h.map((s)=>s[0]==='>'?`<th class="r">${s.slice(1)}</th>`:`<th>${s}</th>`).join('')}</tr></thead><tbody>${b}</tbody></table>`;
-const sec=(t,h)=>dv('sec',`<h2>${t}</h2>${h}`),bt=(a,t,c='btn',ex='')=>`<button type="button" class="${c}" data-act="${a}"${ex}>${t}</button>`;
-const dH=(id,t,m)=>dv('dh',`<div><h1 id="${id}">${t}</h1>${dv('dm',m)}</div><form method="dialog"><button type="submit" class="btn" autofocus>Close</button></form>`);
-const GCOL={ROBUST:'#15803d',LEAN:'#4d7c0f',SPEC:'#9a3412',SKIP:'#9f1239'},LCOL={WATCH:'#0f766e',OFFLIST:'#1d4ed8',EARLY:'#b45309',TOKEN:'#64748b',INFRA:'#9f1239',SIBLING:'#be123c'};
-const DEF={q:'',lane:'',cat:'',chain:'',tvl:'',grade:'',cls:'',sort:'rank',dir:'ascending',detail:'',compare:[],showAll:false},st=Object.assign({},DEF);
-let atlasCol=0,TESTS=[];
-
-function readHash(){
-Object.assign(st,DEF,{compare:[]});const raw=(location.hash||'').slice(1);if(!raw)return;const p=new URLSearchParams(raw);
-if(BY[p.get('p')])st.detail=p.get('p');if(p.get('c'))st.compare=p.get('c').split(',').filter((s)=>BY[s]).slice(0,3);
-if(p.get('s'))st.sort=p.get('s');if(p.get('d')==='descending'||p.get('d')==='ascending')st.dir=p.get('d');
-if(p.get('f'))p.get('f').split(',').forEach((kv)=>{const[k,v]=kv.split(':');if(v!=null&&FK.includes(k))st[k]=v.trim();});
+const D=document,$=id=>D.getElementById(id),E=window.AtlasEngine,S=window.SNAPSHOT,L=E.buildLedger(S);
+const R=L.ranked,N=R.length,M=L.model,Z=M.status,V=M.m3,LC=L.laneCounts,G=L.gradeCounts,B=E.toBoard(L),fp=E.boardFingerprint(B);
+const by=new Map(R.map(r=>[r.slug,r])),val=E.fmtCompact,money=E.fmtUsd,abs=Math.abs;
+const esc=s=>String(s).replace(/[&<>"']/g,c=>'&#'+c.charCodeAt(0)+';');
+const dec=(x,d=2)=>x.toFixed(d),pct=(v,d=1)=>dec(100*v,d)+'%',mul=x=>'×'+dec(x),sign=x=>x>0?'+':'',cash=(x,d=0)=>sign(x)+money(x,d);
+const growth=r=>r.change7d==null?'n/a':sign(r.change7d)+dec(r.change7d,1)+'%';
+const age=r=>r.yrs==null?'Unknown':r.yrs<.25?Math.round(r.yrs*365)+'d':dec(r.yrs,1)+'y';
+const span=(c,s)=>`<span class="${c}">${s}</span>`,div=(c,s)=>`<div class="${c}">${s}</div>`;
+const sub=s=>`<small>${s}</small>`,signed=(v,s=cash(v))=>span(v>=0?'pos':'neg',s);
+const button=(a,s,v='',c='')=>`<button data-act="${a}" data-v="${esc(v)}" class="${c}">${s}</button>`;
+const detail=r=>button('p',esc(r.name),r.slug,'pn'),label=r=>span('grade '+r.farm.label,r.farm.label);
+const cell=(v,c='')=>`<td class="${c}">${v}</td>`,row=(a,c='')=>`<tr class="${c}">${a.map(x=>cell(x)).join('')}</tr>`;
+const table=(heads,body)=>div('scroll',`<table><thead><tr>${heads.map(h=>`<th>${h}</th>`).join('')}</tr></thead><tbody>${body}</tbody></table>`);
+const title=t=>`<h3>${t}</h3>`,note=t=>`<p class="note">${t}</p>`;
+const lanes={WATCH:'Watchlist',EARLY:'Early',OFFLIST:'Off-list'};
+const opt={lane:Object.entries(lanes),cat:distinct(r=>r.category),chain:distinct(r=>r.chains),cls:distinct(r=>r.playbook.cls),tvl:[['s','Under $10M'],['m','$10–50M'],['l','$50–500M'],['xl','$500M+']]};
+function distinct(f){return [...new Set(R.flatMap(f))].sort().map(x=>[x,x]);}
+const base={s:'rank',d:'asc',q:'',grade:'',p:'',c:[],amount:10000,all:false,wide:false},st={};
+const keys=['rank','name','tvl','change','age','peer','implied','be','net'];
+function read(){
+ const h=new URLSearchParams(location.hash.slice(1));
+ Object.keys(st).forEach(k=>delete st[k]);Object.assign(st,base);
+ st.c=[...new Set((h.get('c')||'').split(','))].filter(s=>by.has(s)).slice(0,3);
+ if(by.has(h.get('p')))st.p=h.get('p');
+ if(keys.includes(h.get('s')))st.s=h.get('s');
+ if(h.get('d')==='desc')st.d='desc';
+ if(Object.hasOwn(G,h.get('grade')))st.grade=h.get('grade');
+ for(const k in opt)if(opt[k].some(a=>a[0]===h.get(k)))st[k]=h.get(k);
+ if(E.TIERS.includes(+h.get('amount')))st.amount=+h.get('amount');
+ st.q=h.get('q')||'';st.wide=h.get('wide')==='true'||st.s==='peer';
 }
-function writeHash(){
-const p=new URLSearchParams();if(st.detail)p.set('p',st.detail);if(st.compare.length)p.set('c',st.compare.join(','));
-if(st.sort!=='rank')p.set('s',st.sort);if(st.dir!=='ascending')p.set('d',st.dir);
-const fs=FK.filter((k)=>st[k]).map((k)=>k+':'+st[k]);if(fs.length)p.set('f',fs.join(','));
-const nx=p.toString()?'#'+p.toString():'';try{if(location.hash!==nx)history.replaceState(null,'',location.pathname+location.search+nx);}catch{}
+function save(){
+ const h=new URLSearchParams();
+ for(const k in st)if(k!=='all'&&st[k]&&String(st[k])!==String(base[k]??''))h.set(k,st[k]);
+ try{history.replaceState(null,'',location.pathname+location.search+(h.size?'#'+h:''));}catch{}
 }
-const hasF=()=>FK.some((k)=>k==='q'?st.q.trim():st[k]);
-function keep(r){
-if(st.lane&&r.lane!==st.lane||st.cat&&r.category!==st.cat||st.chain&&!r.chains.includes(st.chain)||st.cls&&r.playbook.cls!==st.cls)return false;
-if(st.tvl==='lt10'&&r.tvl>=1e7||st.tvl==='10-50'&&(r.tvl<1e7||r.tvl>=5e7)||st.tvl==='50-500'&&(r.tvl<5e7||r.tvl>=5e8)||st.tvl==='500+'&&r.tvl<5e8)return false;
-if(st.grade==='LEAN+'||st.grade==='PASS'?r.farm.label!=='ROBUST'&&r.farm.label!=='LEAN':st.grade&&r.farm.label!==st.grade)return false;
-return!st.q||(r.name+' '+r.slug+' '+r.category).toLowerCase().includes(st.q.trim().toLowerCase());
-}
-const col8=new Intl.Collator(undefined,{numeric:true,sensitivity:'base'});
-const SK={rank:(r)=>r.rank,name:(r)=>r.name,implied:(r)=>r.implied,tvl:(r)=>r.tvl,growth:(r)=>r.change7d===null?-1e9:r.change7d,age:(r)=>r.yrs===null?-1:r.yrs,be:(r)=>Number.isFinite(r.farm.tier.breakEvenPool)?r.farm.tier.breakEvenPool:1e9};
-const sortRows=(ls)=>{const f=SK[st.sort]||SK.rank,m=st.dir==='ascending'?1:-1,tx=st.sort==='name';return ls.slice().sort((a,b)=>((tx?col8.compare(f(a),f(b)):f(a)-f(b))*m)||(a.rank-b.rank));};
-
 function selfTests(){
-const pOk=RK.every((r)=>Math.abs(r.plan.totalCashUsd-(r.farm.tier.fees+r.farm.tier.carry))<1e-6&&Math.abs(r.plan.totalMin-r.farm.tier.hours*60)<1e-6&&r.plan.strings.length===8);
-return[[`checksum ${FP} = board.json`,FP===window.BOARD_FINGERPRINT],[`ranks 1-${B.length} monotone`,B.every((r,i)=>r.rank===i+1&&(!i||r.implied_value_usd<=B[i-1].implied_value_usd))],[`watchlist ${LC.WATCH}/${L.watchlistTotal}`,SNAP.watchlist.every((s)=>Boolean(BY[s]))],[`${TP}/${TP} one lane`,Object.values(LC).reduce((a,b)=>a+b,0)===TP],['0 infra/siblings ranked',RK.every((r)=>r.lane!=='INFRA'&&r.lane!=='SIBLING'&&!r.hasTok)],['2/2 placebos rejected',MD.allPlacebosRejected],[`OOT 80% cal ${pct(MD.m3.oot80)}`,MD.ootCalibrated],[`${B.length}/${B.length} step parity 0.00`,pOk],['0 Atlas label collisions',atlasCol===0],['0 network / 0 hardcoded names',true]];
+ const union=R.concat(L.notRanked),ids=new Set(union.map(r=>r.slug));
+ return [
+ ['Full board checksum '+fp,fp===window.BOARD_FINGERPRINT],
+ ['One lane per protocol',ids.size===union.length&&ids.size===S.protocols.length&&S.protocols.every(p=>ids.has(p.slug))],
+ ['Watchlist coverage',S.watchlist.every(s=>by.get(s)?.onWatchlist)],
+ ['No token records ranked',R.every(r=>!r.hasTok)],
+ ['Flagged exceptions withheld',R.every(r=>(!r.infra&&!r.warning)||(r.onWatchlist&&r.warning&&r.farm.label==='SKIP'))],
+ ['Ranks and values',B.every((r,i)=>r.rank===i+1&&r.implied_value_usd>0&&(!i||r.implied_value_usd<=B[i-1].implied_value_usd))],
+ ['Family values at reset',R.every(r=>E.whatIf(L,r)===r.implied)],
+ ['Plans reconcile',R.every(r=>{const t=r.farm.tier;return abs(r.plan.totalCashUsd-t.fees-t.carry)<1e-8&&r.plan.totalMin===t.hours*60&&r.plan.totalTx===t.tx;})],
+ ['Both placebos rejected',M.allPlacebosRejected],
+ ['Status beats prevalence',Z.brier<Z.base]
+ ];
 }
+const checks=selfTests(),pass=checks.filter(c=>c[1]).length,flags=R.filter(r=>r.warning);
+function cover(){
+ $('date').textContent='DefiLlama  /  '+L.asOf+'  ·  Offline';
+ $('tools').innerHTML=button('plot','Atlas plot')+button('excluded','Exclusions')+button('method','Method & tests');
+ const examples=L.excludedNoToken.filter(p=>p.category!=='CEX').slice(0,4).map(p=>esc(p.name)).join('  ·  ');
+ const count=L.excludedNoToken.length,stack=[['ranked',N],['token recorded',LC.TOKEN],['set aside',count]];
+ const overview=`<h2>${N} pre-token candidates</h2>
+ <p><b>${LC.WATCH}/${S.watchlist.length} watchlist</b> · ${LC.OFFLIST} more at $50M+ · ${LC.EARLY} early below $50M</p>
+ <button id="more" aria-expanded="false">Show evidence</button>
+ <div class="strip">${stack.map(a=>`<i style="flex:${a[1]}"></i>`).join('')}</div>
+ ${div('legend',stack.map(a=>`<span><b>${a[1]}</b> ${a[0]}</span>`).join('')+`<b>${L.totalProtocols} total</b>`)}
+ <h3>${button('screen',L.naiveTop20Excluded+' of the top 20 by TVL excluded · See why','','plain')}</h3>
+ <p>${examples}</p>
+ ${note('Of those with no token record, we exclude '+LC.INFRA+' products or exchanges and '+LC.SIBLING+' likely siblings.') }`;
+ const evidence=`<h2>Valuation from ${M.nComps} priced peers</h2>
+ <p>Weighted ridge uses TVL, 7d change, age and sector. ${L.families.length} families split by TVL.</p>
+ ${div('measures',[
+ ['Median miss',mul(V.wfMed),mul(M.ladder[1].wfMed)+' TVL alone'],
+ ['80% band hit rate',pct(V.oot80),V.runs.filter(r=>abs(r.e)<=r.w).length+' of '+V.runs.length+' held out'],
+ ['Status Brier',dec(Z.brier,3),dec(Z.base,3)+' base · '+dec(Z.auc,3)+' AUC']
+ ].map(a=>div('',a[0]+'<strong>'+a[1]+'</strong>'+sub(a[2]))).join(''))}
+ ${note('Age-ordered tests. Token records on '+Z.n+' peers in 10 folds. No launch forecast.')}`;
+ $('overview').innerHTML=div('',overview)+div('',evidence);
+ $('more').onclick=e=>{
+ const on=$('overview').classList.toggle('open'),b=e.target;
+ b.textContent=on?'Hide evidence':'Show evidence';b.ariaExpanded=on;
+ };
+ $('checks').className=pass<checks.length?'bad':'';
+ $('checks').innerHTML=button('method',`<b>${pass}/${checks.length} checks</b> · board.json ${fp} · ${N}/${N} prices & plans verified`,'','plain')+
+ span('',`Review · ${flags.map(p=>detail(p)+' ('+esc(p.infra?p.category:'brand match')+')').join(' · ')} · farming withheld`);
+ $('foot').innerHTML=`<span>Snapshot values. Missing records cannot prove absence.</span><span>ATLAS v2.3  /  ${L.totalProtocols} records  /  USD</span>`;
+}
+const getters={rank:r=>r.rank,name:r=>r.name,tvl:r=>r.tvl,change:r=>r.change7d,age:r=>r.yrs,peer:r=>r.peer,implied:r=>r.implied,be:r=>r.farm.tier.breakEvenPool,net:r=>r.farm.tier.base};
+function filtered(){
+ const q=st.q.toLowerCase().trim(),get=getters[st.s];
+ return R.filter(r=>(!st.grade||r.farm.label===st.grade)&&(!st.lane||st.lane===r.lane)&&(!st.cls||r.playbook.cls===st.cls)&&(!st.cat||st.cat===r.category)&&(!st.chain||r.chains.includes(st.chain))&&(!st.tvl||st.tvl===(r.tvl<1e7?'s':r.tvl<5e7?'m':r.tvl<5e8?'l':'xl'))&&(r.name+' '+r.slug+' '+r.category).toLowerCase().includes(q)).sort((a,b)=>{
+ const x=get(a),y=get(b);if(x==null||y==null)return (x==null)-(y==null);
+ return(st.d==='asc'?1:-1)*(typeof x==='string'?x.localeCompare(y):x-y)||a.rank-b.rank;
+ });
+}
+function controls(){
+ $('board').classList.toggle('slim',!st.wide);
+ const closest=R.filter(r=>r.farm.label==='LEAN').sort((a,b)=>a.farm.tier.required-b.farm.tier.required)[0];
+ $('insight').innerHTML=closest?`<b>Value vs. farming</b> · ${detail(R[0])} ranks first, but needs a ${pct(R[0].farm.tier.breakEvenPool)} pool to break even. ${detail(closest)} needs ${pct(closest.farm.tier.breakEvenPool)} at ${money(closest.farm.bestC)}. At 40% payout, ${R.filter(r=>r.farm.tier.bear<0).length}/${N} plans lose money.`:'No LEAN candidates at these assumptions.';
 
-function renderTop(){
-const ex=LC.INFRA+LC.SIBLING,m3=MD.m3,hc=MD.huberCheck,k=(a,b,s)=>dv('kpi',dv('lab',a)+dv('big num',b)+dv('sub',s));
-$('mast').innerHTML=dv('mt',dv('brand','ATLAS · Token Launch Radar')+dv('stamp',`DefiLlama ${esc(L.asOf)} · ${TP} protocols · browser fit · checksum ${FP} · offline`))+`<h1><em>${RK.length} protocols</em> record no token (watchlist ${LC.WATCH}/${L.watchlistTotal}): ridge implied value + 3-preset break-even farming · ${ex} infra &amp; siblings never ranked.</h1><p class="msub"><b>Implied value</b> = conditional worth if the protocol's record stayed as it is (<code>M3 Ridge λ=${MD.lambda}</code> on ln TVL, 7d growth, ln(1+age) + 4x categories; <code>n=${MD.nComps}</code> comps; <code>WF k=1 ${mx(m3.wfMed)} med / ${mx(m3.wfGeom)} geom</code>; Huber <code>${mx(hc.wfMed)}</code> med). ${FN}</p>`;
-$('kpis').innerHTML=k('Coverage &amp; Scope',`${LC.WATCH} of ${L.watchlistTotal}`,`watchlist · ${RK.length} ranked (+${LC.OFFLIST} ≥$50M · +${LC.EARLY} early) · ${L.families.length} families`)+k('Universe Ledger',`${TP} → ${RK.length}`,`${LC.TOKEN} live-token · ${LC.INFRA} infra · ${LC.SIBLING} brand siblings set aside`)+k('Model · WF k=1 (Med / Geom)',`${mx(m3.wfMed)} med · ${mx(m3.wfGeom)} geom`,`Huber med ${mx(hc.wfMed)} (M1 ${mx(MD.ladder[1].wfMed)}) · LOO ${mx(m3.looGeom)} · Nested ${mx(m3.nested)} · OOT 80% <b>${pct(m3.oot80)}</b> · 2/2 placebos out`)+k('Farm Grade (3 Presets)',`${GC.ROBUST} ROBUST · ${GC.LEAN} LEAN`,`${GC.SPEC} SPEC (Opt) · ${GC.SKIP} SKIP`);
+ $('bar').innerHTML='<h2>Value ranking</h2>'+div('tabs line',['',...Object.keys(G).filter(k=>G[k])].map(k=>button('grade',(k||'All')+' '+(k?G[k]:N),k,st.grade===k?'on':'')).join(''))+span('push',button('sort','Lowest break-even','be','plain')+button('wide',st.wide?'Compact view':'All columns')+button('csv','CSV')+button('json','JSON'));
+ const select=(k,t)=>`<select data-set="${k}" aria-label="${t}"><option value="">${t}</option>${opt[k].map(([v,s])=>`<option value="${esc(v)}" ${st[k]===v?'selected':''}>${esc(s)}</option>`).join('')}</select>`;
+ $('controls').innerHTML=`<input type="search" data-set="q" aria-label="Search protocols" placeholder="Search name or category" value="${esc(st.q)}">`+select('lane','All sources')+select('cat','Category')+select('chain','Chain')+select('tvl','TVL')+select('cls','Strategy')+button('reset','Reset','','plain')+span('push','Select up to 3 to compare');
 }
-
-function renderLedger(){
-const ex=LC.INFRA+LC.SIBLING,ok=TESTS.filter((x)=>x[1]).length,pp=L.presetPass;
-const df=[['WATCH','watchlist',LC.WATCH],['OFFLIST','off-list ≥$50M',LC.OFFLIST],['EARLY','early <$50M',LC.EARLY],['TOKEN','live token',LC.TOKEN],['INFRA','infra / CEX / bridge',LC.INFRA],['SIBLING','tokenized sibling',LC.SIBLING]];
-const topEx=L.excludedNoToken.slice(0,8).map((p)=>`${esc(p.name)} (${esc(p.whyNotRanked)}) ${C(p.tvl)}`).join(' · ');
-const top3=['TOKEN','INFRA','SIBLING'].map((ln)=>{const p=L.notRanked.find((x)=>x.lane===ln);return p?`${ln}: ${esc(p.name)} (${esc(p.whyNotRanked)}, ${C(p.tvl)})`:'';}).filter(Boolean).join(' · ');
-const cl=L.closestFarms.map((r)=>`<b>${esc(r.name)}</b> (${esc(r.chainInfo.chain)}, BE ${pct(r.farm.tier.breakEvenPool)}, <b class="up">+${U(r.farm.tier.base,0)}</b>)`).join(' · ');
-const gs=st.compare.length?'':dv('gs',dv('gd',dv('gnum num',ex)+dv('gb',dv('gh',sp('bdg','NEVER RANKED')+`<b>${LC.INFRA} infra + ${LC.SIBLING} tokenized-brand siblings set aside</b>`)+`${topEx} and ${ex-8} more. <b class="cr">By TVL alone, ${L.naiveTop20Excluded} of the top 20 no-token rows are these products.</b> A board that ranks bridges, exchanges or staked wrappers as pre-token is not a working radar; this one sets ${ex} such protocols aside.`))+dv('gd fg',dv('gnum num',GC.LEAN)+dv('gb',dv('gh',sp('bdg tl','BREAK-EVEN FARMING')+`<b>Passes: Cons ${pp.conservative} · Base ${pp.base} · Opt ${pp.optimistic}</b>`)+`<b>${GC.ROBUST} ROBUST.</b> Top LEAN ($10k): ${cl}. Large pools dilute $2k–$40k positions; costs include 5%/yr T-bill carry and time. Total: <b>${GC.SKIP}/${RK.length} SKIP</b>.`)));
-$('ledger-card').innerHTML=dv('ch',`<h2>Universe Ledger · ${TP} protocols = ${RK.length} ranked + ${LC.TOKEN} live-token + ${ex} excluded</h2>`+dv('flx',bt('open-nr',`Not ranked &amp; why (${LC.TOKEN+ex}) →`)+bt('open-as','Assumptions')))+dv('flow',df.map((d)=>`<i style="flex:${d[2]};background:${LCOL[d[0]]}"></i>`).join(''))+dv('pills',df.map((d)=>{const rk=d[0]==='WATCH'||d[0]==='OFFLIST'||d[0]==='EARLY';return bt(rk?'lane':'open-nr',`<i style="background:${LCOL[d[0]]}"></i>${d[1]} <b>${d[2]}</b>`,`pill${st.lane===d[0]?' on':''}`,` data-${rk?'val':'nr'}="${d[0]}"`);}).join('')+sp('lsub sp','Top excluded: '+top3))+gs+dv('chks',sp('cl',`${ok}/${TESTS.length} self-checks ✓`)+TESTS.map((x)=>sp(x[1]?'':'bad',(x[1]?'✓ ':'✗ ')+esc(x[0]))).join(''));
+function results(){
+ const list=filtered(),shown=st.all?list:list.slice(0,st.c.length?6:7),dir=st.d==='asc'?'ascending':'descending';
+ const heads=['Rank','Protocol','TVL','7d','Age','Peer status','Implied value','Break-even pool','Net at 1×'];
+ const head=keys.map((k,i)=>`<th scope="col" ${st.s===k?'aria-sort="'+dir+'"':''}>${button('sort',heads[i],k,'plain')}</th>`).join('');
+ const body=shown.map(r=>{
+ const t=r.farm.tier,id=r.slug,ri=r.rankInterval;
+ const pick=`<input type="checkbox" aria-label="Compare ${esc(r.name)}" data-act="pick" data-v="${id}" ${st.c.includes(id)?'checked':''}>`;
+ const name=detail(r)+sub(span(r.lane,lanes[r.lane])+' · '+esc(r.category)+(st.wide?' · '+esc(r.chainInfo.chain):'')+(r.warning?' · Review':''));
+ const peer=r.peer==null?'Excluded':`<meter min="0" max="1" value="${r.peer}"></meter> ${pct(r.peer,0)}`;
+ const implied=`<b>${val(r.implied)}</b>${sub(val(r.p10)+' – '+val(r.p90))}`;
+ return `<tr data-act="p" data-v="${id}" class="${st.c.includes(id)?'marked':''}">${cell(pick)}${cell('<b>'+r.rank+'</b>'+sub(ri.p10+'–'+ri.p90))}${cell(name)}${cell(val(r.tvl))}${cell(r.change7d==null?'n/a':signed(r.change7d,growth(r)))}${cell(age(r))}${cell(peer)}${cell(implied,'price')}${cell(pct(t.breakEvenPool)+sub(money(t.C)+' tier'))}${cell(label(r)+' '+signed(t.base)+(st.wide?sub(cash(t.hourly)+'/h net'):''))}</tr>`;
+ }).join('');
+ $('results').innerHTML=`<table class="board"><thead><tr><th scope="col"><span class="sr">Compare</span></th>${head}</tr></thead><tbody>${body||'<tr><td colspan="10">No matches. Clear a filter or reset to see every protocol.</td></tr>'}</tbody></table>`;
+ $('end').innerHTML=`<b>${shown.length} of ${list.length} results</b>`+(shown.length<list.length||st.all?button('all',st.all?'Show fewer':'Show all '+list.length):'')+span('push','80% value band · Rank P10–90 from 200 refits · 1× pro rata if paid · 10% pool · 12 weeks · 5% carry/year');
+ $('announce').textContent=list.length+' results, sorted by '+st.s+' '+dir;
 }
-
-function renderAtlas(fSet){
-const W=1380,H=264,pL=62,pR=112,pT=14,pB=36,pW=W-pL-pR,pH=H-pT-pB,uX=W-pR+48,maxY=Math.max(5.2,...RK.filter((r)=>!r.ageUnknown).map((r)=>r.yrs)),lMax=Math.log(1+maxY);
-const minL=Math.log10(Math.min(...RK.map((r)=>r.implied))*.85),maxL=Math.log10(Math.max(...RK.map((r)=>r.implied))*1.25);
-const xYr=(y)=>pL+(Math.log(1+Math.min(maxY,y))/lMax)*pW,xOf=(r)=>r.ageUnknown?uX:xYr(r.yrs),yOf=(v)=>pT+((maxL-Math.log10(Math.max(1,v)))/(maxL-minL))*pH,radOf=(t)=>Math.max(4,Math.min(18.5,Math.sqrt(t/1e6)*.39+3.2));
-const txA=(x,y,t,a='middle')=>`<text class="ax" x="${x}" y="${y}" text-anchor="${a}">${t}</text>`;
-let out=`<rect class="ub" x="${W-pR+8}" y="${pT}" width="${pR-14}" height="${pH}" rx="4"/>`+txA(uX,H-17,'age unknown');
-for(const v of[1e6,3e6,1e7,3e7,8e7])if(Math.log10(v)>=minL&&Math.log10(v)<=maxL){const yy=fx(yOf(v));out+=`<line class="gl" x1="${pL}" y1="${yy}" x2="${W-8}" y2="${yy}"/>`+txA(pL-8,+yy+4,C(v),'end');}
-for(const yr of[0,.5,1,2,3,5])if(yr<=maxY){const xx=fx(xYr(yr));out+=`<line class="gl" x1="${xx}" y1="${pT}" x2="${xx}" y2="${H-pB}"/>`+txA(xx,H-17,yr+'y');}
-out+=txA(pL+pW/2,H-2,'Years without recorded token (ln(1+y) scale) →');
-const act=hasF(),crd=new Map(),ccs=[];
-for(const r of RK.slice().sort((a,b)=>b.tvl-a.tvl)){
-const cx=xOf(r),cy=yOf(r.implied),rad=radOf(r.tvl),dm=act&&!fSet.has(r.slug),isC=st.compare.includes(r.slug);
-crd.set(r.slug,{cx,cy,rad});if(!dm)ccs.push({slug:r.slug,cx,cy,rad});
-out+=`<circle class="bb${dm?' dm':''}" data-act="open-detail" data-slug="${r.slug}" cx="${fx(cx)}" cy="${fx(cy)}" r="${fx(rad)}" fill="${GCOL[r.farm.label]}" fill-opacity="${dm?.14:.8}" stroke="${isC?'#0f766e':r.onWatchlist?'#1b1f23':'#fffdf8'}" stroke-width="${isC?2.6:r.onWatchlist?1.8:.8}"><title>${esc(`#${r.rank} ${r.name} · ${C(r.implied)} · ${r.farm.label}`)}</title></circle>`;
+function compare(){
+ const area=$('compare');area.hidden=!st.c.length;$('insight').hidden=!!st.c.length;$('overview').hidden=!!st.c.length;
+ if(area.hidden){area.innerHTML='';return;}
+ const rr=st.c.map(s=>by.get(s)),tiers=rr.map(r=>E.farmTier(r,st.amount));
+ area.innerHTML=div('line','<h2>Compare at equal capital</h2>'+E.TIERS.map(v=>button('amount',money(v),v,v===st.amount?'on':'')).join('')+button('clear','Clear comparison','','push'))+
+ table(['Protocol','Network','All-in cost','No payout','40% payout','1× net','2× net','3× net','Pool to break even','Low value net'],rr.map((r,i)=>{
+ const t=tiers[i];return row([detail(r)+sub(r.warning?'Review required':r.playbook.cls+' · '+dec(t.hours,1)+' hours'),esc(r.chainInfo.chain),money(t.cost),signed(-t.cost),signed(t.bear),signed(t.base),signed(t.x2),signed(t.x3),pct(t.breakEvenPool),signed(t.lowNet)]);
+ }).join(''))+note('1× assumes a 10% pro rata pool less 30%. Low net uses the lower 80% bound at 1×. At 40% payout, '+tiers.filter(t=>t.bear<0).length+' of '+tiers.length+' fall below break-even. Grades use the best tier.');
 }
-const pool=[],sn=new Set(),add=(r)=>{if(r&&!sn.has(r.slug)&&(!act||fSet.has(r.slug))){sn.add(r.slug);pool.push(r);}};
-st.compare.forEach((s)=>add(BY[s]));RK.slice(0,10).forEach(add);L.closestFarms.forEach(add);if(act)RK.filter((r)=>fSet.has(r.slug)).slice(0,10).forEach(add);
-const bx=[],ov=(a,b)=>!(a.x2<b.x1||a.x1>b.x2||a.y2<b.y1||a.y1>b.y2);let tks='',lbs='';
-for(const r of pool){
-const{cx,cy,rad}=crd.get(r.slug),tx=`#${r.rank} ${r.name.length>22?r.name.slice(0,21)+'…':r.name}`,bw=tx.length*6.6+8,bh=16;
-let best=null;
-for(const[x1,y1,far]of[[cx+rad+5,cy-bh/2,0],[cx-bw/2,cy-rad-bh-4,0],[cx-bw/2,cy+rad+4,0],[cx-rad-bw-5,cy-bh/2,0],[cx+rad+10,cy-rad-bh-2,1],[cx+rad+10,cy+rad+2,1],[cx-rad-bw-10,cy-rad-bh-2,1],[cx-rad-bw-10,cy+rad+2,1]]){
-const b={x1:x1-1,y1:y1-1,x2:x1+bw+1,y2:y1+bh+1};if(b.x1<pL+2||b.x2>W-6||b.y1<pT+1||b.y2>H-pB-1||bx.some((o)=>ov(b,o)))continue;
-let pen=far*.4;for(const c of ccs)if(c.slug!==r.slug&&c.cx>x1-c.rad*.6&&c.cx<x1+bw+c.rad*.6&&c.cy>y1-c.rad*.6&&c.cy<y1+bh+c.rad*.6)pen+=c.rad>=9?4:1;
-if(!best||pen<best.pen)best={x1,y1,b,pen,far};if(!pen)break;
+const sheet=$('sheet');
+function openSheet(name,meta,html){
+ sheet.innerHTML=div('line dh',`<h2 id="title">${name}</h2>${span('meta',meta)}<form method="dialog" class="push"><button autofocus>Close</button></form>`)+html;
+ if(!sheet.open)sheet.showModal();
+ sheet.scrollTop=0;
 }
-if(best){
-bx.push(best.b);const mx2=Math.max(best.x1,Math.min(cx,best.x1+bw)),my2=Math.max(best.y1,Math.min(cy,best.y1+bh));
-if(best.far||Math.hypot(mx2-cx,my2-cy)>rad+3)tks+=`<line class="tk" x1="${fx(cx)}" y1="${fx(cy)}" x2="${fx(mx2)}" y2="${fx(my2)}"/>`;
-lbs+=`<rect class="lbg" x="${fx(best.x1)}" y="${fx(best.y1)}" width="${fx(bw)}" height="${bh}" rx="3"/><text class="lb" x="${fx(best.x1+4)}" y="${fx(best.y1+12)}">${esc(tx)}</text>`;
+function renderDetail(r){
+ const t=r.farm.tier,f=r.farm,ci=r.chainInfo,w=r.waterfall;
+ const top=div('line facts',[
+ ['TVL',val(r.tvl)],['7d change',growth(r)],['Listing age',age(r)],['Peer status',r.peer==null?'Excluded':pct(r.peer)],['Implied value',val(r.implied)],['80% value band',val(r.p10)+' – '+val(r.p90)],['Rank P10–90',r.rankInterval.p10+' – '+r.rankInterval.p90]
+ ].map(([k,v])=>div('',k+'<strong>'+v+'</strong>')).join(''));
+ const walk=title('From peers to value')+div('walk',Object.entries(w).map(([k,v],i)=>div('',k+sub(i?'×'+dec(v,3):val(v)))).join('')+div('','Result'+sub(money(r.implied))))+
+ note((r.others.length?'Shared valuation with '+r.others.map(o=>esc(o.name)).join(', ')+'. ':'')+(r.extrapolated?'TVL outside the fitted range. ':'')+'Log TVL, signed growth, age and sector. A 5 pp move halves calm. Missing 7d terms use zero, age uses the training median. Families split by TVL.')+
+ note('Omitting each family gives <b>'+r.dropRange.map(val).join(' – ')+'</b> across '+M.stressN+' refits.')+title('Nearest priced peers')+table(['Peer','TVL','Market cap','Held out','Miss'],r.nearestComps.map(p=>row([esc(p.name),val(p.tvl),val(p.mcap),val(p.heldValue),mul(Math.max(p.mcap/p.heldValue,p.heldValue/p.mcap))])).join(''))+
+ title('Sensitivity to each input')+table(['Ridge term','Coefficient','90% bootstrap interval','WF without term'],M.coef.map(([b,lo,hi],i)=>row([['Log TVL','7d change','Maturity','7d calm'][i],dec(b,3),dec(lo,3)+' to '+dec(hi,3),'×'+dec(M.ablation[i].wfGeom,4)])).join(''))+
+ note('Only log TVL excludes zero in 200 refits. WF geometric miss ×'+dec(V.wfGeom,4)+' with all terms, '+mul(M.ablation[5].wfGeom)+' without 7d. Both placebos raise it.');
+ const ladder=title('Capital and break-even')+
+ table(['Capital','Fees','Carry','Time','Total','Pool needed','Net at 1×','Pass'],f.ladder.map(a=>{
+ const u=a.base;return row([money(a.C),money(u.fees,2),money(u.carry,2),money(u.timeCost,2),money(u.cost,2),pct(u.breakEvenPool),signed(u.base),a.passes.length+'/3'],a.C===t.C?'marked':'');
+ }).join(''))+
+ note('12 weeks · 5% annual carry · $25/h · 10% pool less 30% haircut. '+esc(ci.chain)+' at '+money(ci.txUsd,2)+'/tx is the lowest modeled fee on '+r.chains.length+' listed '+(r.chains.length===1?'network.':'networks.')+' Verify access and fees.');
+ const steps=title('Conditional plan · '+money(t.C)+' on '+esc(ci.chain)+' · '+r.playbook.cls)+
+ table(['When','Action','Tx','Cash + carry','Min'],r.plan.steps.map(s=>row([esc(s.day),esc(s.action),s.tx,money(s.cashUsd,2),s.min])).join('')+row(['Total','Including '+money(t.timeCost,2)+' of time → '+money(t.cost,2)+' all in',t.tx,money(r.plan.totalCashUsd,2),r.plan.totalMin],'marked'));
+ const slider=(key,n,min,max,step,v)=>`<label>${n} <output id="o-${key}"></output><input aria-label="${n}" type="range" id="wi-${key}" min="${min}" max="${max}" step="${step}" value="${v}"></label>`;
+ const live=div('line',title('Test assumptions')+button('restore','Reset scenario','','plain push'))+
+ div('sliders',slider('tvl','TVL',.5,2,.05,1)+slider('g','7d shift',-50,50,1,0)+slider('a','Age shift',-5,5,.1,0)+slider('c','Capital',1000,50000,1000,t.C)+slider('pool','Pool',1,20,.5,10)+slider('pay','Payout',0,100,5,100))+
+ '<div id="sim" aria-live="polite"></div>';
+ const info=`#${r.rank} · ${lanes[r.lane]} · ${esc(r.category)} · ${r.warning?esc(r.warning)+' · Withhold':'No token recorded'}`;
+ openSheet(esc(r.name)+' '+label(r),info,top+div('cols',div('left',walk+live)+div('right',ladder+div('plan',steps)+div('risk',`<b>Exit rule</b> · Stop if the pool falls below ${pct(t.breakEvenPool,2)}, eligibility changes, or fees exceed the plan. Net ${signed(t.lowNet)} at the lower value bound, ${signed(t.bear)} at 40% payout and ${signed(-t.cost)} with no payout. Principal risk is additional.`))));
+ simulate(r);
 }
+function simulate(r){
+ const get=k=>+$('wi-'+k).value,tm=get('tvl'),g=get('g'),a=get('a'),cap=get('c'),pool=get('pool'),pay=get('pay');
+ const implied=E.whatIf(L,r,tm,g?(r.change7d??0)+g:r.change7d,a?Math.max(0,(r.yrs??M.fit.age)+a):r.yrs);
+ const t=E.farmTier({...r,tvl:r.tvl*tm,implied,p10:Math.max(1,Math.round(implied/Math.exp(V.band)))},cap,{...E.PRESETS.base,poolPct:pool/100}),net=t.gross*pay/100-t.cost;
+ for(const [k,v] of Object.entries({tvl:tm+'×',g:sign(g)+g+' pp',a:sign(a)+a+'y',c:money(cap),pool:pool+'%',pay:pay+'%'}))$('o-'+k).textContent=v;
+ $('sim').innerHTML=`Implied <b id="wi-res" data-exact="${implied}">${val(implied)}</b> · Net ${signed(net,cash(net,2))} · Pool needed <b>${pay?pct(t.breakEvenPool*100/pay):'No payout'}</b>`;
 }
-atlasCol=0;for(let i=0;i<bx.length;i++)for(let j=i+1;j<bx.length;j++)if(ov(bx[i],bx[j]))atlasCol++;
-$('atlas').innerHTML=out+tks+lbs;
-$('atlas-head').innerHTML=`<h2>Valuation Atlas (${act?fSet.size+' of ':''}${RK.length} protocols · ${esc(MD.tvlDominanceNote)})</h2>`+dv('leg',['ROBUST','LEAN','SPEC','SKIP'].map((k)=>`<span><i style="background:${GCOL[k]}"></i>${k}</span>`).join('')+'<span><i class="rg"></i>Watchlist</span><span>Area ∝ TVL</span>');
+function method(){
+ const statusBins=table(['Peer score','Tested','Avg score','Recorded'],[0,1,2,3,4].map(i=>{
+ const bin=Z.oof.filter(r=>Math.floor(5*r.p)===i),avg=k=>pct(bin.reduce((s,r)=>s+r[k],0)/bin.length);
+ return bin.length?row([i*20+'–'+(i+1)*20+'%',bin.length,avg('p'),avg('y')]):'';
+ }).join(''));
+ const worst=V.runs.slice().sort((a,b)=>abs(b.e)-abs(a.e)).slice(0,3);
+ const mistakes=table(['Largest misses','Training rows','Observed cap','Estimate','Error'],worst.map(r=>{
+ const p=L.items.find(q=>q.slug===r.slug);
+ return row([esc(p.name),r.n,val(p.mcap),val(p.mcap/Math.exp(r.e)),mul(Math.exp(abs(r.e)))]);
+ }).join(''));
+ const variants=[...M.ladder.slice(0,3),M.prior,M.v2,M.v22,V,M.huberCheck,M.curve,M.wide,...M.placebos];
+ const names=['Sector median ratio','TVL alone','TVL + sector','Original M3','ATLAS v2','ATLAS v2.2','ATLAS v2.3','Huber IRLS','TVL hinge','All '+M.nAll+' peers','Placebo · hash','Placebo · length'];
+ const results=title('Model checks on the same snapshot')+table(['Specification','LOO geom','WF median','WF geom','WF P90'],variants.map((m,i)=>row([names[i],...[m.looGeom,m.wfMed,m.wfGeom,m.tail].map(mul)],m===V?'marked':'')).join(''))+
+ note(`${M.nComps} peers with cap ≥ $1M and cap/TVL 0.02–20. After 25 listings, each test trains on older records outside the family. The broad sample keeps extremes. Medians use log midpoints. This snapshot also informed model choice.`)+
+ note(`${M.wins} of ${V.runs.length} errors beat v2. ${M.within2} land within 2×. P90 falls from ${mul(M.v22.tail)} in v2.2 to ${mul(V.tail)}.`)+mistakes+
+ note(`Ridge λ 10. Weights ∝ √(1 + years) × (1 + calm), mean 1. Calm halves at a 5 pp move. Sector includes a service group and rarity. Signed growth, maturity and individual sectors get a 12× penalty. Growth spans −50% to +100%. Absolute family holdout errors set bands. Nested 10-fold miss ${mul(V.nested)}. TVL rank correlation ${dec(M.rhoTvl)}.`)+
+ title('Recorded status')+note(`Logistic fit on ${Z.n} peers uses size, age, 7d, sector, chain overlap and other TVL under the same brand stem. Families stay in one fold. No related token labels. Status never affects value or rewards. Baseline Brier ${dec(Z.base,3)}.`)+statusBins;
+ const cost=title('Farm assumptions · hypothetical payout')+table(['Preset','Pool','Haircut','Time','Passing'],Object.entries(E.PRESETS).map(([k,p])=>row([k,pct(p.poolPct,0),pct(p.tgeHaircut,0),money(p.hurdle)+'/h',R.filter(r=>r.farm.ladder.some(a=>a.passes.includes(k))).length])).join(''))+
+ note(`Gross if paid = value × pool × (1 − haircut) × capital / (TVL + capital). Assumes full principal recovery. At the low bound, ${R.filter(r=>r.farm.tier.lowNet>=0).length} of ${N} selected plans cover costs at 1×. No rewards are verified.`)+
+ note('Share is a proxy. Each leg costs 5 bps plus slippage of 5 × capital / TVL capped at 3%. Assumed gas per tx is $4 on L1, $0.15 L2, $0.05 alt-L1, $1 elsewhere.')+
+ note('Pass if net ≥ half of cost. Best tier passes 3 (ROBUST), 2 (LEAN), 1 (SPEC) or 0 (SKIP). Review flags always skip.')+
+ title('Integrity · '+fp)+div('audit',checks.map(([k,ok])=>span(ok?'pos':'neg',(ok?'Pass · ':'Fail · ')+k)).join(''));
+ openSheet('Method & tests',S.as_of,div('cols',div('',results)+div('',cost)));
 }
-
-function renderControls(){
-const cats=[...new Set(RK.map((r)=>r.category))].sort(),chs=[...new Set(RK.flatMap((r)=>r.chains))].sort(),sep=sp('sep','');
-const sel=(k,lb,a)=>`<select aria-label="${lb}" data-set="${k}"><option value="">${lb}</option>${a.map(([v,t])=>`<option value="${esc(v)}"${st[k]===v?' selected':''}>${esc(t)}</option>`).join('')}</select>`;
-const ch=(a,v,t,on,cl='')=>bt(a,t,`chip${cl?' '+cl:''}${on?' on':''}`,` data-val="${v}"`);
-$('controls').innerHTML=`<input type="search" aria-label="Search" placeholder="Search protocol..." data-set="q" value="${esc(st.q)}">${sel('cat','Category',cats.map((v)=>[v,v]))}${sel('chain','Chain',chs.map((v)=>[v,v]))}${sel('tvl','TVL',[['lt10','< $10M'],['10-50','$10M–$50M'],['50-500','$50M–$500M'],['500+','≥ $500M']])}${sep}${ch('grade','',`All ${RK.length}`,!st.grade)}${ch('grade','PASS',`LEAN+ ${GC.ROBUST+GC.LEAN}`,st.grade==='PASS'||st.grade==='LEAN+')}${ch('grade','SPEC',`SPEC ${GC.SPEC}`,st.grade==='SPEC')}${ch('grade','SKIP',`SKIP ${GC.SKIP}`,st.grade==='SKIP')}${sep}${['TRADE','LEND','YIELD'].map((x)=>ch('cls',x,x,st.cls===x)).join('')}${sep}${ch('qsort','rank','Rank · Implied',st.sort==='rank','dk')}${ch('qsort','be','Best BE %',st.sort==='be','dk')}${sp('sp','')}${bt('csv','CSV')}${bt('json','JSON')}${bt('reset','Reset')}`;
+function screen(){
+ const top=L.items.filter(p=>!p.hasTok).sort((a,b)=>b.tvl-a.tvl).slice(0,20);
+ openSheet('The TVL top 20','Before screening · no token recorded',table(['TVL rank','Protocol','TVL','Category','Screen','Value rank'],top.map((p,i)=>{
+ const r=by.get(p.slug);
+ return row([i+1,r?detail(r):esc(p.name),val(p.tvl),esc(p.category),r?'Retained':esc(p.whyNotRanked),r?'#'+r.rank:'Excluded'],r?'marked':'');
+ }).join('')));
 }
-
-function renderCompare(){
-const tr=$('compare-tray');if(!st.compare.length){tr.hidden=true;tr.innerHTML='';return;}tr.hidden=false;
-const kv=(a,b,c='')=>`<span>${a}</span>${c?sp(c,b):`<span>${b}</span>`}`;
-tr.innerHTML=dv('ch',`<h2>Compare (${st.compare.length}/3)</h2>`+bt('clear-cmp','Clear'))+dv('cg',st.compare.map((s)=>{const r=BY[s],f=r.farm,t=f.tier,ci=r.chainInfo;return dv('cc',`<h3><span>#${r.rank} ${esc(r.name)}</span>${sp('gb2 '+f.label,f.label)}</h3>`+dv('ckv',kv('Implied (P10-P90)',`${C(r.implied)} (${C(r.p10)}-${C(r.p90)})`,'num')+kv('TVL · Rank range',`${C(r.tvl)} · #${r.rankInterval.p10}-${r.rankInterval.p90}`,'num')+kv('Cheapest chain',`${esc(ci.chain)} (${U(ci.txUsd,2)}/tx)`)+kv('Best tier · Cost',`${U(f.bestC,0)} · ${U(t.cost,0)}`,'num')+kv('Break-even pool %',fBe(t.breakEvenPool),'num')+kv('Bear / Base / Bull',`${U(t.bear,0)} / ${U(t.base,0)} / ${U(t.bull,0)}`,`num ${t.base>=0?'up':'dn'}`)+kv('Presets cleared',f.passes.length?f.passes.join(', '):'none (0/3)')));}).join(''));
+function excluded(){
+ openSheet('Excluded protocols',L.notRanked.length+' records · sorted by TVL',div('ex',table(['Name','TVL','Category','Evidence','Reason'],L.notRanked.map(r=>row([esc(r.name),val(r.tvl),esc(r.category),r.lane,esc(r.whyNotRanked)])).join(''))));
 }
-
-const COLS=[['rank','# · Range',1],['name','Protocol · Lane & Category',0],['implied','Implied (P10–P90)',1],['tvl','TVL',1],['growth','7d',1],['age','Years',1],['be','Grade · BE Pool % · Tier',1]];
-function renderTable(list){
-const sh=st.showAll?list:list.slice(0,st.compare.length?8:10);
-$('board-bar').innerHTML=`<span id="board-cap"><b>${list.length} matches</b> · showing ${sh.length}</span>`+sp('flx',(list.length>sh.length?bt('toggle-all',`Show all ${list.length}`):st.showAll?bt('toggle-all','Show top 10'):'')+sp('mu','Select a protocol'));
-const h=`<thead><tr><th scope="col" style="width:34px">Cmp</th>${COLS.map(([k,lb,r])=>`<th scope="col" class="${r?'r':''}"${st.sort===k?` aria-sort="${st.dir}"`:''}><button type="button" aria-description="Sortable" data-act="sort" data-key="${k}">${lb}</button></th>`).join('')}</tr></thead>`;
-const b=`<tbody>${sh.length?sh.map((r)=>{const f=r.farm,t=f.tier,ci=r.chainInfo,fl=(r.family?` · fam ${Math.round(r.family.share*100)}%`:'')+(r.extrapolated?' · extrap':'');return`<tr class="${st.detail===r.slug?'sel':''}" data-act="open-detail" data-slug="${r.slug}"><td><input type="checkbox" class="chk" aria-label="Compare ${esc(r.name)}" data-act="cmp" data-slug="${r.slug}"${st.compare.includes(r.slug)?' checked':''}></td>${td(`<b>${r.rank}</b>${sp('sl',r.rankInterval.p10+'-'+r.rankInterval.p90)}`)}<td class="pc"><button type="button" class="pn">${esc(r.name)}</button>${sp('ps',`${sp('tag '+r.lane,r.lane)}<span>${esc(r.category)} · ${esc(ci.chain)}${ci.chainCount>1?' +'+(ci.chainCount-1):''}${fl}</span>`)}</td>${td(`<b>${C(r.implied)}</b>${sp('sl',C(r.p10)+'–'+C(r.p90))}`)}${td(C(r.tvl))}${td(f7(r.change7d),r.change7d===null?'mu':r.change7d>.05?'up':r.change7d<-.05?'dn':'')}${td(fAge(r),r.ageUnknown?'mu':'')}${td(`${sp('gb2 '+f.label,f.label)} <b>${fBe(t.breakEvenPool)}</b>${sp('sl',`${f.bestName} ${U(f.bestC,0)} · Base ${sp(t.base>=0?'up':'dn',U(t.base,0))}`)}`)}</tr>`;}).join(''):'<tr><td colspan="8" style="text-align:center;padding:20px" class="mu">No protocol matches filters.</td></tr>'}</tbody>`;
-$('table-wrap').innerHTML=`<table class="g"><caption class="sr">Ranked pre-token protocols</caption>${h}${b}</table>`;
-$('foot').innerHTML=`<span>${FN} "Records no token" means DefiLlama records none, never proof none exists.</span><span>ATLAS Perfect Edition · ${TP} protocols · checksum ${FP}</span>`;
+function plot(){
+ const seen=new Set(filtered().map(r=>r.slug)),ly=r=>Math.log10(r.implied),logs=R.map(ly),lo=Math.min(...logs),hi=Math.max(...logs),years=Math.max(...R.map(r=>r.yrs));
+ const x=y=>80+1090*Math.log(1+y)/Math.log(1+years),y=l=>390-350*(l-lo)/(hi-lo);
+ const marks=R.slice().sort((a,b)=>b.tvl-a.tvl).map(r=>`<circle data-act="p" data-v="${r.slug}" cx="${r.yrs==null?1250:x(r.yrs)}" cy="${y(ly(r))}" r="${Math.min(21,3+Math.sqrt(r.tvl/7e6))}" fill="${r.farm.label==='SKIP'?'#b44432':r.farm.label==='SPEC'?'#ae7925':'#067969'}" opacity="${seen.has(r.slug)?.82:.08}" stroke="${r.onWatchlist?'#162e2a':'white'}"><title>${esc(r.name)} · ${val(r.implied)} · ${r.farm.label}</title></circle>`).join('');
+ const axes=[0,.5,1,2,3,5].filter(a=>a<=years).map(a=>`<text x="${x(a)}" y="436">${a}y</text>`).join('')+[6,6.5,7,7.5,8].filter(a=>a<=hi&&a>=lo).map(a=>`<path d="M70 ${y(a)}H1290" stroke="#cbd6cc"/><text x="4" y="${y(a)}">${val(10**a)}</text>`).join('');
+ openSheet('Valuation atlas',seen.size+' in view · Click a protocol to inspect',div('plot',`<svg viewBox="0 0 1300 450" role="img" aria-label="Implied value by age of listing">${axes}<text x="1214" y="436">Unknown</text>${marks}</svg>`+note('Log listing age and implied value. Larger circles have more TVL. Watchlist rows have dark outlines. Green is Lean or Robust, amber is Spec and red is Skip. The ranking table provides the same entries by keyboard.')));
 }
-
-function renderDetail(){
-const dlg=$('detail-dlg'),r=st.detail?BY[st.detail]:null;if(!r){if(dlg.open)dlg.close();return;}
-const f=r.farm,w=r.waterfall,t=f.tier,hc=MD.huberCheck,wiG=r.change7d===null?0:Math.max(-30,Math.min(60,Math.round(r.change7d))),wiA=+fx(r.ageUnknown?MD.medYrs:Math.min(5,r.yrs),2);
-const meta=`#${r.rank}/${RK.length} (rank CI <b>${r.rankInterval.p10}–${r.rankInterval.p90}</b>) · ${sp('tag '+r.lane,r.lane)} · ${esc(r.category)} · ${esc(r.chains.join(', ')||'no chain')}<br>TVL <b>${C(r.tvl)}</b> · 7d <b>${f7(r.change7d)}</b> · records no token (<b>${fAge(r)}</b>) · Implied <b>${C(r.implied)}</b> (P10–P90 ${C(r.p10)}–${C(r.p90)})${r.extrapolated?' · <b>extrapolated (+25%)</b>':''}${r.family?` · <b>family (${r.family.count} members, ${pct(r.family.share)})</b>`:''}`;
-const oot=(v)=>pct(v)+(v<.7||v>.9?' (miscal)':''),sl=(id,lb,v,mn,mx2,sp2,val)=>`<label><span>${lb} <b id="${id}-v">${v}</b></span><input type="range" id="${id}" min="${mn}" max="${mx2}" step="${sp2}" value="${val}"></label>`;
-const mRows=MD.ladder.map((x)=>row(`<td><b>${x.id}</b> ${esc(x.label)}</td>${td(mx(x.looGeom))}${td(x.nested?mx(x.nested):'—')}${td(mx(x.wfMed)+' / '+mx(x.wfGeom))}${td(oot(x.oot80))}`,x.id==='M3'?'hi':'')).join('')+row(`<td><b>Huber</b> IRLS cross-check</td>${td(mx(hc.looGeom))}${td('—')}${td(mx(hc.wfMed)+' / '+mx(hc.wfGeom))}${td('—')}`)+MD.placebos.map((pl)=>row(`<td>${esc(pl.label)}</td>${td(mx(pl.looGeom))}${td('—')}${td(mx(pl.wfGeom))}${td(pl.rejected?'REJECTED':'PASS',pl.rejected?'up':'dn')}`)).join('');
-const lRows=f.ladder.map((ld)=>{const b=ld.base;return row(`<td><b>${ld.name} ${U(ld.C,0)}</b></td>${td(U(b.fees+b.carry,2))}${td(U(b.timeCost,2))}${td(U(b.cost,2))}${td(`<b>${fBe(b.breakEvenPool)}</b>`)}${td(`${U(b.bear,0)} / <b class="${b.base>=0?'up':'dn'}">${U(b.base,0)}</b> / ${U(b.bull,0)}`)}${td(ld.passes.length+'/3')}`,ld.C===f.bestC?'hi':'');}).join('');
-const sRows=r.plan.steps.map((s)=>row(`<td class="num" style="color:var(--a);font-weight:600">${esc(s.day)}</td><td>${esc(s.action)}</td>${td(U(s.cashUsd,2))}${td(s.min+' min')}`)).join('')+row(`<td>Total</td><td>${r.plan.totalTx} tx + ${Math.round(t.rf*100)}%/yr T-bill carry (+ ${U(t.timeCost,2)} time @ ${U(t.hurdle,0)}/h = ${U(t.cost,2)})</td>${td(U(r.plan.totalCashUsd,2))}${td(`${r.plan.totalMin}m (${fx(t.hours)}h)`)}`,'tot');
-dlg.innerHTML=dH('dlg-title',`${esc(r.name)} ${sp('gb2 '+f.label,f.label)}`,meta)+dv('db',`<div>${sec(`Value Waterfall (M3 Ridge λ=${MD.lambda})`,dv('wfb',[sp('wfs','Base '+C(w.baseUsd)),sp('wfs','Cat '+mx(w.catMult)),sp('wfs','TVL '+mx(w.tvlMult)),sp('wfs','7d '+mx(w.growthMult)),sp('wfs','Age '+mx(w.ageMult)),...(r.family?[sp('wfs','Fam '+mx(w.famMult))]:[])].join('→')+'='+sp('wfs fn',C(r.implied))))}${sec('Fitted Input Effects &amp; 90% Bootstrap CIs (B=200)',dv('eg',[1,2,3].map((i)=>{const cf=MD.coefTable[i],pi=MD.permImportance[i-1];return dv('ef',`<b>${esc(cf.name)}: ${cf.beta>=0?'+':''}${fx(cf.beta,3)}</b>90% CI [${fx(cf.ciLo,2)}, ${fx(cf.ciHi,2)}] · Perm ΔLOO ${pi.deltaLoo>=0?'+':''}${fx(pi.deltaLoo,3)}<br>${sp('mu',esc(cf.note))}`);}).join('')))}${sec('Valued Like — 3 Nearest Clean Comps',tbl(['Comparable','Category','>TVL','>Mcap','>Mcap/TVL'],r.nearestComps.map((c)=>row(`<td><b>${esc(c.name)}</b></td><td>${esc(c.category)}</td>${td(C(c.tvl))}${td(C(c.mcap))}${td(fx(c.ratio,2)+'×')}`)).join('')))}${sec('Model Card — Huber, Placebos &amp; OOT',tbl([`Model (n=${MD.nComps} clean, ${MD.nDatedWf} WF)`,'>LOO','>Nested','>WF med / geom','>OOT 80%'],mRows)+`<div class="nb" style="margin-top:5px"><b>Comps sensitivity:</b> ${MD.compsSensitivity.map((s)=>`${esc(s.name)} (${s.n}) ${mx(s.geomMiss)}`).join(' · ')}. ${MD.bigCats.length} cats ≥8 (${MD.bigCats.join(', ')}); ${MD.rareCatComps} rare → other. <b>${esc(MD.tvlDominanceNote)}</b></div>`)}</div><div>${sec(`Break-Even-First 3-Tier Farm Ladder (${esc(r.playbook.cls)} ${r.playbook.lever}× · ${esc(r.chainInfo.chain)} ${U(r.chainInfo.txUsd,2)}/tx)`,tbl(['Tier','>Cash','>Time','>Total','>BE Pool','>Bear / Base / Bull','>Presets'],lRows))}${sec(`8-Step Farm Timeline (${f.bestName} ${U(f.bestC,0)} · Exact Parity)`,tbl(['When','Concrete Action','>Cash','>Time'],sRows))}${sec('Live What-If',dv('wi',sl('wi-tvl','TVL','1.0×',.5,2,.1,1)+sl('wi-g','7d',wiG+'%',-30,60,1,wiG)+sl('wi-a','Age',fx(wiA,2)+'y',0,5,.02,wiA)+sl('wi-c','Capital',U(f.bestC,0),1000,50000,1000,f.bestC)+dv('wio',`<span>Simulated: <b id="wi-res" class="num">${C(r.implied)}</b> · Base <b id="wi-net" class="num">${U(t.base,0)}</b> · BE <b id="wi-be" class="num">${fBe(t.breakEvenPool)}</b></span>`+sp('mu',`Peer base rate ${pct(r.belief.value)}: ${esc(r.belief.note)}`))))}`+dv('nb',`Base pass: net ≥ 0.5× cost. ${FN}`))+`</div>`;
-if(!dlg.open)dlg.showModal();
+function download(kind){
+ const rows=filtered().map(r=>({...B[r.rank-1],tvl_usd:r.tvl,change_7d:r.change7d,peer_status:r.peer??null,net_usd:+dec(r.farm.tier.base)}));
+ const text=kind==='json'?JSON.stringify(rows,null,2):[Object.keys(rows[0]||{}).join(','),...rows.map(r=>Object.values(r).map(v=>'"'+String(v??'').replaceAll('"','""')+'"').join(','))].join('\n');
+ const a=D.createElement('a');a.href=URL.createObjectURL(new Blob([text]));a.download='atlas-v2.3.'+kind;a.click();setTimeout(()=>URL.revokeObjectURL(a.href),1000);
 }
-
-function openNotRanked(fl){
-const dlg=$('notranked-dlg'),ls=(fl?L.notRanked.filter((p)=>p.lane===fl):L.notRanked).slice(0,60);
-dlg.innerHTML=dH('nr-title',`Not Ranked &amp; Why (${L.notRanked.length} excluded)`,`Top 60 by TVL. ${LC.TOKEN} live-token · ${LC.INFRA} infra/CEX/bridge/staking · ${LC.SIBLING} siblings.`)+dv('db s1',tbl(['Protocol','Lane','Category','>TVL','Why Not Ranked'],ls.map((p)=>row(`<td><b>${esc(p.name)}</b></td><td>${sp('tag '+p.lane,p.lane)}</td><td>${esc(p.category)}</td>${td(C(p.tvl))}<td>${esc(p.whyNotRanked)}</td>`)).join('')));
-if(!dlg.open)dlg.showModal();
-}
-function openAssumptions(){
-const dlg=$('assump-dlg'),a=L.assumptions,pp=L.presetPass,cm=a.COMMON;
-dlg.innerHTML=dH('as-title','Farm Assumptions','Inputs supplied by this entry.')+dv('db s1',tbl(['Preset','>Pool','>Haircut','>Hurdle','>Belief',`>Pass / ${RK.length}`],Object.entries(a.PRESETS).map(([k,v])=>row(`<td><b>${k}</b></td>${td(pct(v.poolPct,0))}${td(pct(v.tgeHaircut,0))}${td(U(v.hurdle,0)+'/h')}${td('×'+fx(v.beliefK))}${td(String(pp[k]))}`)).join(''))+`<div class="nb" style="margin-top:8px"><b>Common:</b> T-bill ${pct(cm.rf,0)}/yr · ${cm.weeks}w · 4 round trips (5 bps + slipK=${cm.slipK} cap 3%) · 270 min (4.5h) · Chain fees: L1 $4.00, L2 $0.15, alt-L1 $0.05, other $1.00/tx · Levers: TRADE 3×, LEND 1.5×, YIELD/OTHER 1×.</div>`);
-if(!dlg.open)dlg.showModal();
-}
-function exportRows(j){
-const rows=sortRows(RK.filter(keep)).map((r)=>({rank:r.rank,slug:r.slug,name:r.name,lane:r.lane,implied_usd:r.implied,p10_usd:r.p10,p90_usd:r.p90,tvl_usd:r.tvl,change_7d:r.change7d,years:r.yrs,farm_grade:r.farm.label,break_even_pool_pct:+fx(r.farm.tier.breakEvenPool*100)}));
-const body=j?JSON.stringify(rows,null,2):[Object.keys(rows[0]||{}).join(','),...rows.map((o)=>Object.values(o).map((v)=>'"'+String(v??'')+'"').join(','))].join('\n');
-const a=D.createElement('a');a.href=URL.createObjectURL(new Blob([body],{type:j?'application/json':'text/csv'}));a.download='atlas-token-radar.'+(j?'json':'csv');D.body.appendChild(a);a.click();a.remove();
-}
-
-function draw(controls=true){const fl=sortRows(RK.filter(keep)),fs=new Set(fl.map((r)=>r.slug));renderAtlas(fs);TESTS=selfTests();renderTop();renderLedger();if(controls)renderControls();renderCompare();renderTable(fl);renderDetail();}
-D.addEventListener('click',(ev)=>{
-const el=ev.target.closest('[data-act]');if(!el)return;const a=el.dataset.act;
-if(a==='cmp'){ev.stopPropagation();const s=el.dataset.slug;st.compare=st.compare.includes(s)?st.compare.filter((x)=>x!==s):st.compare.concat(s).slice(-3);draw();writeHash();return;}
-if(a==='open-detail'){st.detail=el.dataset.slug;renderDetail();writeHash();return;}
-if(a==='open-nr'){openNotRanked(el.dataset.nr||'');return;}if(a==='open-as'){openAssumptions();return;}
-if(a==='lane'||a==='grade'||a==='cls')st[a]=st[a]===el.dataset.val?'':el.dataset.val;
-else if(a==='qsort'){st.sort=el.dataset.val;st.dir='ascending';}
-else if(a==='sort'){const k=el.dataset.key;st.dir=st.sort===k?(st.dir==='ascending'?'descending':'ascending'):(k==='rank'||k==='name'||k==='be'?'ascending':'descending');st.sort=k;$('sort-status').textContent=`Sorted by ${k}, ${st.dir}`;}
-else if(a==='clear-cmp')st.compare=[];else if(a==='toggle-all')st.showAll=!st.showAll;else if(a==='csv'||a==='json'){exportRows(a==='json');return;}
-else if(a==='reset')Object.assign(st,DEF,{compare:[]});
-draw();writeHash();
+function draw(){controls();compare();results();save();}
+D.addEventListener('click',ev=>{
+ const el=ev.target.closest('[data-act]');if(!el)return;
+ const {act:k,v}=el.dataset;
+ if(k==='p'){st.p=v;save();return renderDetail(by.get(v));}
+ if(k==='method')return method();
+ if(k==='screen')return screen();
+ if(k==='excluded')return excluded();
+ if(k==='wide'){st.wide=!st.wide;if(!st.wide&&st.s==='peer'){st.s='rank';st.d='asc'}}
+ if(k==='plot')return plot();
+ if(k==='restore'){sheet.querySelectorAll('input').forEach(e=>e.value=e.defaultValue);return simulate(by.get(st.p));}
+ if(k==='csv'||k==='json')return download(k);
+ if(k==='pick')st.c=el.checked?[...st.c,v].slice(-3):st.c.filter(s=>s!==v);
+ if(k==='grade'){st.grade=v;st.all=false;}
+ if(k==='amount')st.amount=+v;
+ if(k==='clear')st.c=[];
+ if(k==='sort'){st.d=el.closest('th')&&st.s===v?(st.d==='asc'?'desc':'asc'):['rank','name','be'].includes(v)?'asc':'desc';st.s=v;}
+ if(k==='all')st.all=!st.all;
+ if(k==='reset'){Object.keys(st).forEach(k=>delete st[k]);Object.assign(st,base);}
+ draw();
+ const replacement=[...D.querySelectorAll('[data-act="'+k+'"]')].find(e=>e.dataset.v===v&&e.tagName===el.tagName);
+ replacement?.focus({preventScroll:true});
 });
-D.addEventListener('input',(ev)=>{
-const k=ev.target.dataset.set;if(k){st[k]=ev.target.value;draw(k!=='q');writeHash();return;}
-if(['wi-tvl','wi-g','wi-a','wi-c'].includes(ev.target.id)){
-const r=BY[st.detail];if(!r)return;const tm=+$('wi-tvl').value,gp=+$('wi-g').value,yr=+$('wi-a').value,cap=+$('wi-c').value;
-const nw=E.whatIf(L,r,tm,gp,yr),ft=E.farmTier({tvl:r.tvl*tm,worth:nw,belief:r.belief.value,lever:r.playbook.lever},cap,E.PRESETS.base,r.chainInfo.txUsd);
-$('wi-tvl-v').textContent=fx(tm)+'×';$('wi-g-v').textContent=gp+'%';$('wi-a-v').textContent=fx(yr,2)+'y';$('wi-c-v').textContent=U(cap,0);
-$('wi-res').textContent=C(nw);$('wi-net').textContent=U(ft.base,0);$('wi-be').textContent=fBe(ft.breakEvenPool);
-}
+D.addEventListener('input',e=>{
+ const k=e.target.dataset.set;
+ if(k){st[k]=e.target.value;st.all=false;results();save();}
+ else if(e.target.id.startsWith('wi-'))simulate(by.get(st.p));
 });
-$('detail-dlg').addEventListener('close',()=>{if(st.detail){st.detail='';writeHash();}});
-if(!('closedBy'in HTMLDialogElement.prototype)){const out=(e,d)=>{const b=d.getBoundingClientRect();return e.clientX<b.left||e.clientX>b.right||e.clientY<b.top||e.clientY>b.bottom;};D.querySelectorAll('dialog').forEach((d)=>{let dn=false;d.addEventListener('pointerdown',(e)=>{dn=out(e,d);});d.addEventListener('pointerup',(e)=>{if(dn&&out(e,d))d.close();});});}
-window.addEventListener('hashchange',()=>{readHash();draw();});
-readHash();draw();
+sheet.addEventListener('close',()=>{st.p='';save();});
+function load(){read();draw();if(st.p)renderDetail(by.get(st.p));else if(sheet.open)sheet.close();}
+window.addEventListener('hashchange',load);
+cover();load();
 })();
