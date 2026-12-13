@@ -1,12 +1,12 @@
 # Data Audit — ATLAS Token Radar (`snapshot.json`, `as_of: 2026-11-14`)
 
-Audit dilakukan langsung atas `/input/snapshot.json` (`758` protokol, `floor_usd = $50,000,000`, `40` watchlist) memakai `dashboard/engine.js` dan `tests/atlas-math.js` (14/14 tes lulus di Node 22 & Node 26).
+Audit dilakukan langsung atas `/input/snapshot.json` (`758` protokol, `floor_usd = $50,000,000`, `40` watchlist) memakai `dashboard/engine.js` dan `tests/atlas-math.test.mjs` dan `tests/atlas.test.mjs` (14/14 tes lulus di Node 22 & Node 26).
 
 ## 1. Universe Lanes (`758` protokol → 1 lane per protokol, 0 nama hardcoded)
 - **TOKEN:** `416` (`gecko_id`, `symbol`, atau `mcap_usd > 0`)
-- **INFRA:** `144` (6 kategori produk rumah + akhiran versi + kata `wrapped/staked/staking` + awalan nama bursa)
+- **INFRA:** `146` (kategori produk infrastruktur + akhiran versi + kata `wrapped/staked/staking` + awalan nama bursa)
 - **SIBLING:** `6` (`Solv Strategies`, `Manta CeDeFi`, `GMX Solana`, `Kava Mint`, `MetalX Swap`, `Flying Tulip ftUSD` — cocok stem merek protokol bertoken, `0` menyentuh watchlist)
-- **RANKED (`192` total):** `40` `WATCH` + `19` `OFFLIST` (`≥ $50M`) + `133` `EARLY` (`< $50M`)
+- **RANKED (`190` total):** `40` `WATCH` + `17` `OFFLIST` (`≥ $50M`) + `133` `EARLY` (`< $50M`)
 - **Pre-token families:** `10` keluarga asli (`avant`, `exponent`, `felix`, `figure`, `katana`, `loopscale`, `plasma`, `stellar`, `theo`, `ultrayield` — `22` anggota); kata generik `project` (`Project 0` vs `Project X`) dikecualikan.
 
 ## 2. Clean Comps & Sensitivitas
@@ -26,6 +26,12 @@ Audit dilakukan langsung atas `/input/snapshot.json` (`758` protokol, `floor_usd
 - **Cek dominasi TVL:** Spearman `ρ = 0.90` vs TVL (`2/10` Top-10 berbeda dari urutan TVL).
 
 ## 4. Distribusi Grade Farm (3 Tier × 3 Preset Disclosed, Exact 0.00 Parity)
-- **Pass per preset:** Conservative `0` · Base `22` · Optimistic `50`
-- **Grades:** **`0 ROBUST` · `22 LEAN` · `28 SPEC` · `142 SKIP`** (ambang tidak diturunkan; cover menonjolkan 3 terdekat: `Manifest Trade`, `BounceBit Prime`, `Reya Perps`)
-- **Step parity across 192 rows:** `maxCashErr < 1e-9`, `maxMinErr = 0` (`270 min = 4.5h`).
+- **Pass per preset:** Conservative `0` · Base `22` · Optimistic `44`
+- **Grades:** **`0 ROBUST` · `22 LEAN` · `22 SPEC` · `146 SKIP`** (ambang tidak diturunkan; cover menonjolkan tiga LEAN dengan break-even terendah: `Manifest Trade`, `BounceBit Prime`, `Byreal`)
+- **Step parity across 190 rows:** `maxCashErr < 1e-9`, `maxMinErr = 0` (`270 min = 4.5h`).
+
+## 5. Verifikasi revisi
+
+- Dashboard `59,924 B`, empat file utuh dalam teks dossier `60,271 B`. Dossier `559,129 B`, cocok byte per byte dengan builder resmi. Gate `7/7`.
+- Tiga screenshot berasal dari snapshot dan source yang sama (fingerprint `6f891d92`). Chromium headless memverifikasi pencarian dengan input berturut-turut, akses detail via keyboard, filter dan compare, serta respons What-If. Nol error halaman, overflow horizontal, dan tabrakan label pada cover.
+- M3 walk-forward meleset dengan median `×2.02` dan geometric mean `×2.41`. OOT 80% mencakup `27/32` observasi. Sembilan protokol menggunakan base rate global. Kandidat LEAN lolos pada preset Base dan Optimistic, sedangkan preset Conservative menghasilkan nol ROBUST pada snapshot ini.

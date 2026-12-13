@@ -1,4 +1,4 @@
-// scripts/capture.mjs — Headless Brave CDP interactive DOM audit + 3 frozen screenshot captures.
+// Headless Chromium CDP audit and screenshot capture.
 import { spawn } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { mkdirSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
@@ -9,7 +9,7 @@ import { fileURLToPath } from 'node:url';
 const PROJ = fileURLToPath(new URL('..', import.meta.url));
 const OUT = join(PROJ, 'out');
 const RAW = join(PROJ, 'notes', 'raw-shots');
-const BRAVE = '/Applications/Brave Browser.app/Contents/MacOS/Brave Browser';
+const browserPath = process.env.ATLAS_BROWSER || '/Applications/Brave Browser.app/Contents/MacOS/Brave Browser';
 const MIME = { '.html': 'text/html; charset=utf-8', '.css': 'text/css; charset=utf-8', '.js': 'application/javascript; charset=utf-8', '.json': 'application/json' };
 
 mkdirSync(RAW, { recursive: true });
@@ -20,7 +20,6 @@ const hashes = readdirSync(dashDir).filter((f) => !f.startsWith('.')).sort().map
   const h = createHash('sha256').update(readFileSync(join(dashDir, f))).digest('hex');
   return `${h}  dashboard/${f}`;
 });
-writeFileSync(join(PROJ, 'notes', 'capture-sha256.txt'), hashes.join('\n') + '\n');
 
 // Start local static server on ephemeral port
 const srv = http.createServer((req, res) => {
@@ -42,7 +41,7 @@ const baseUrl = `http://127.0.0.1:${port}/dashboard/index.html`;
 // Launch headless Brave with remote debugging
 const dbgPort = 9222 + Math.floor(Math.random() * 500);
 const userDir = `/tmp/atlas-brave-${process.pid}`;
-const chrome = spawn(BRAVE, [
+const chrome = spawn(browserPath, [
   '--headless=new', '--disable-gpu', '--no-first-run', '--no-default-browser-check',
   '--disable-extensions', '--disable-background-networking', '--hide-scrollbars',
   `--remote-debugging-port=${dbgPort}`, `--user-data-dir=${userDir}`, 'about:blank',
@@ -135,7 +134,7 @@ try {
       if (!(a.x2 < b.x1 || a.x1 > b.x2 || a.y2 < b.y1 || a.y1 > b.y2)) domCollisions++;
     }
     const truncated = [...document.querySelectorAll('table.g tbody .pn')].filter((el) => el.scrollWidth > el.clientWidth + 1).map((el) => el.textContent);
-    const anchors = ['NEVER RANKED','150','BREAK-EVEN FARMING','T-bill carry','P10','Huber','LOO','WF k=1','OOT 80%','placebos','record no token','10/10 self-checks'];
+    const anchors = ['NEVER RANKED','152','BREAK-EVEN FARMING','T-bill carry','P10','Huber','LOO','WF k=1','OOT 80%','placebos','record no token','10/10 self-checks'];
     const txt = document.body.innerText;
     const missingAnchors = anchors.filter((a) => !txt.includes(a));
     return {
@@ -186,6 +185,24 @@ try {
   })()`);
   console.log('INTERACTION AUDIT:', JSON.stringify(intAudit));
 
+  // Exercise native keyboard activation and consecutive input events.
+  await ev(`document.getElementById('detail-dlg').close(); document.querySelector('[data-set="q"]').focus()`);
+  await send('Input.insertText', { text: 'Dra' });
+  await send('Input.insertText', { text: 'kewell' });
+  const keyboardSearch = await ev(`(() => {
+    const input = document.querySelector('[data-set="q"]');
+    const names = [...document.querySelectorAll('table.g .pn')];
+    const pass = document.activeElement === input && input.value === 'Drakewell' &&
+      names.length === 1 && names[0].textContent === 'Drakewell';
+    names[0]?.focus();
+    return pass;
+  })()`);
+  await send('Input.dispatchKeyEvent', { type: 'keyDown', key: ' ', code: 'Space', text: ' ', windowsVirtualKeyCode: 32 });
+  await send('Input.dispatchKeyEvent', { type: 'keyUp', key: ' ', code: 'Space', windowsVirtualKeyCode: 32 });
+  const keyboardDetail = await ev(`document.getElementById('detail-dlg').open`);
+  console.log('KEYBOARD AUDIT:', { keyboardSearch, keyboardDetail });
+
+
   // 3) Capture 2-detail.png on Drakewell (#60, LEAN, Arbitrum cheapest of 3 chains, +$309 Base)
   await setView(1440, 1080);
   await goto(baseUrl + '#p=drakewell');
@@ -234,7 +251,16 @@ try {
   console.log(`Captured 3-filtered.png: 1440x${h3} (${b3} B raw)`);
 
   console.log('CONSOLE/PAGE ERRORS:', errors.length, errors);
-  if (errors.length > 0) process.exitCode = 1;
+  const auditPassed = errors.length === 0 &&
+    coverAudit.overflowX1440 === 0 && ov1280 === 0 &&
+    coverAudit.domCollisions === 0 && coverAudit.truncated.length === 0 &&
+    coverAudit.missingAnchors.length === 0 && coverAudit.contentHeight <= h1 &&
+    intAudit.sortAttr === 'ascending' && intAudit.nrOpen && intAudit.asOpen && intAudit.drakeOpen &&
+    keyboardSearch && keyboardDetail &&
+    detailAudit.open && detailAudit.whatIfChanged && detailScroll2 === 0 &&
+    filtAudit.cmpCards === 3 && filtAudit.litCircles > 0 && filtAudit.contentHeight <= h3;
+  if (!auditPassed) throw new Error('Dashboard capture checks failed. See audit output above.');
+  writeFileSync(join(PROJ, 'notes', 'capture-sha256.txt'), hashes.join('\n') + '\n');
 } finally {
   ws.close();
   chrome.kill('SIGKILL');
