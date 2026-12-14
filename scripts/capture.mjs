@@ -132,10 +132,18 @@ try{
  await setView(1440,1200);
  await goto(baseUrl);
  await capture('1-board');
- for(const w of [1280,360,390]){
+ for(const w of [1280,1081,1024,976,768,701,620,360,390]){
   await setView(w,900);const r=await inspect();console.log('width',w,r);
   assert.equal(r.page,0);if(w===1280)assert.equal(r.table,0);
   assert.equal(r.table,0,'Compact ranking should fit the viewport');
+  const mini=await act(`
+    if(innerWidth<=700)hit('#more');
+    const box=q('#overview .scroll'), rows=a('#overview tbody tr');
+    const ok=box.scrollWidth<=box.clientWidth+1&&rows.length===6&&rows.every(el=>el.scrollWidth<=el.clientWidth+1);
+    if(innerWidth<=700)hit('#more');
+    return ok;
+  `);
+  assert.ok(mini,'Screening evidence must fit at '+w);
   if(w<700){
    const evidence=await act(`const visible=()=>!!q('.measures').offsetWidth;
     const closed=!visible();hit('#more');const opened=visible();hit('#more');
@@ -143,11 +151,40 @@ try{
    assert.ok(evidence);
   }
   if(w===390){
-   const {data}=await send('Page.captureScreenshot',{format:'png'});
-   writeFileSync(join(RAW,'mobile.png'),Buffer.from(data,'base64'));
+   for(const name of ['mobile','evidence']){
+    if(name==='evidence')await act("hit('#more')");
+    const {data}=await send('Page.captureScreenshot',{format:'png'});
+    writeFileSync(join(RAW,name+'.png'),Buffer.from(data,'base64'));
+   }
+   await act("hit('#more')");
   }
  }
  await setView(1440,1200);
+ const split=await act(`const net=()=>q('.board tr[data-act] td:last-child').textContent;
+ const initial=net();hit('[data-act=split]');
+ const change=net()!==initial&&q('th [data-v=net]').textContent==='Equal / 10k';
+ hit('th [data-v=net]');
+ const sorted=q('th[aria-sort=descending] [data-v=net]')!=null;
+ hit('[data-act=reset]');
+ return change&&sorted&&net()===initial;`);
+ assert.ok(split);
+ const proof=await act(`
+  const summary=a('#overview tbody tr'), read=e=>[...e.cells].map(c=>c.textContent);
+  const small=summary.map(read), retained=summary.find(e=>e.classList.contains('marked'));
+  retained.querySelector('button').click();
+  const opens=q('dialog[open] #title').textContent.includes(retained.cells[1].textContent);
+  q('dialog').close();
+  hit('[data-act=screen]');
+  const full=a('dialog[open] tbody tr').map(read);
+  const mirrors=small.every(([index,name,tvl,category,rank])=>{
+   const ref=full[index-1];
+   return ref[1]===name&&ref[2]===tvl&&ref[3]===category&&ref[5]===rank;
+  });
+  q('dialog').close();
+  return {opens,mirrors,indices:small.map(r=>+r[0]),outcome:small.map(r=>r[4])};
+ `);
+ console.log('cover trace',proof);
+ assert.deepEqual(proof,{opens:true,mirrors:true,indices:[1,4,5,6,8,14],outcome:[...Array(5).fill('Excluded'),'#1']});
  const audit=await act(`
   hit('[data-act=screen]');
   const top=a('dialog[open] tbody tr'),kept=top.filter(e=>e.classList.contains('marked'));
@@ -169,13 +206,22 @@ try{
  `);
  console.log('screen',audit);
  assert.deepEqual(audit,{same:true,excluded:17,detail:true,compact:true,expanded:true,restored:true});
- await jump('p=monarq');
+ await jump('grade=LEAN&s=be');
+ const best=await act("return q('.board tbody .pn').dataset.v");
+ await jump('p='+best);
+ console.log('Lowest LEAN break-even',best);
  await capture('2-detail',true);
  await setView(1280,1050);
  const detail1280=await inspect(); console.log('detail 1280',detail1280);
  await act("q('dialog').close()");
  await new Promise(r=>setTimeout(r,100));
- await jump('grade=LEAN&s=be&c=granite,stablehodl,aftermath-aflp');
+ await jump('grade=LEAN&s=be');
+ // Select three results from the current ranking, in displayed order.
+ for(let i=0;i<3;i++)await act("hit('.board tbody tr:nth-child("+(i+1)+") [data-act=pick]')");
+ const selection=await act("return a('.board input:checked').map(i=>i.dataset.v)");
+ assert.equal(new Set(selection).size,3);
+ assert.equal(selection[0],best);
+ console.log('Comparison slugs',selection);
  await capture('3-filtered');
  const checks=await act(`
  const chosen=a('#compare tbody tr').length===3&&a('.board input:checked').length===3&&a('.board .grade').every(e=>e.textContent==='LEAN');
@@ -194,6 +240,14 @@ try{
  hit('[data-act=reset]');q('[data-set=q]').focus();
  return {chosen,changed,sorted,n,method,plot,filter,pick};`);
  console.log('interaction',checks);
+ const noResults=await act(`
+   input('[data-set=q]','No record with this name 113589');
+   const shown=q('#results tbody').innerText.includes('No matches');
+   const clear=!q('#results tbody .pn')&&a('#overview tbody tr').length===6;
+   hit('[data-act=reset]');q('[data-set=q]').focus();
+   return shown&&clear&&a('.board tbody .pn').length===7;
+ `);
+ assert.ok(noResults,'An empty search must clear the ranking and preserve the snapshot evidence');
  await send('Input.insertText',{text:'Theo Network '});
  await send('Input.insertText',{text:'thUSD'});
  const search=await act(`const ok=document.activeElement===q('[data-set=q]')&&a('table.board .pn').length===1;q('table.board .pn').focus();return ok;`);
@@ -204,10 +258,29 @@ try{
  assert.ok(await ev('document.querySelector("dialog").open'),'Enter opens the focused protocol');
  const sim=await act(`const open=!!q('dialog[open]'),v=()=>q('#wi-res').dataset.exact;
  const price=v(),net=q('#sim').innerText;
+ input('#wi-fee',-1);const limit=q('#sim').innerText.includes('Enter a fee');
+ input('#wi-fee',25);const gas=v()===price&&q('#sim').innerText!==net;
+ hit('[data-act=restore]');
+ input('#wi-n',30000);
+ const allocation=q('#sim').innerText!==net&&v()===price;
+ input('#wi-n',0);
+ const invalid=q('#sim').innerText.includes('whole count');
+ hit('[data-act=restore]');
  input('#wi-c',32000);const constant=v()===price&&q('#sim').innerText!==net;
  input('#wi-tvl',1.8);const changed=v()!==price;hit('[data-act=restore]');
  const reset=price===v()&&net===q('#sim').innerText;
- return {open,constant,changed,reset};`);
+ const apply=n=>{input('#floor',n);hit('[data-act=minimum]')};
+ apply(2000.01);
+ const min=q('.right table').innerText.includes('Below min')&&v()===price;
+ input('#wi-c',2000);
+ const below=q('#sim').innerText==='Below applied minimum';
+ apply(40000);
+ const edge=q('#wi-c').value==='40000'&&v()===price;
+ apply(40000.01);
+ const hold=!q('#sim')&&!q('.plan')&&q('.right').textContent.includes('No eligible tier');
+ apply('');
+ const restore=v()===price&&net===q('#sim').innerText;
+ return {open,constant,changed,reset,allocation,invalid,limit,gas,min,below,edge,hold,restore};`);
  console.log('keyboard',search,'simulation',sim,'errors',errors);
  assert.deepEqual(errors,[]);
  assert.deepEqual(checks,{chosen:true,changed:true,sorted:true,n:568,method:10,plot:190,filter:true,pick:true});

@@ -1,34 +1,53 @@
-# ATLAS v2.3 · Reproduction notes
+# ATLAS v3.4 · Reproduction notes
 
 The input is the sealed 2026-11-14 snapshot with SHA-256 `42a71213519479f3a180cc5010cbbf6bd18a2447fa0ad29e4c5122b6c9184393`. No outside protocol data enters the program.
+
+## Screening before valuation
+
+Starting with 758 records, 416 have token evidence. Of the remaining 342, the classifier sets aside 146 products or exchanges and six possible siblings. Its 190 candidates include all 40 required records. The watchlist exceptions are marked for review and kept out of the farming selections.
+
+The overview samples the first exchange, four other exclusions and the highest value rank among the 20 largest TVLs with missing token records. This is a selection of examples. Open the full table to check the denominator and every omitted position. TVL positions 14, 15 and 20 become value ranks 1, 2 and 3. The model below sets the value rank.
+
+The 190 candidates and all 439 held-out status estimates match v3.3. Values change for all candidates. Of these, 151 change rank and eight change grade. The top ten retain seven members. Board SHA-256 is `8e03943ec3f6e073ec35356e1da412d01b7b208e93be770881a412444c186ee7`.
 
 ## Valuation
 
 Use 73 non-infrastructure records with observed market cap ≥ $1M and a cap-to-TVL ratio from 0.02 through 20. These restrictions depend on the target. Interpret errors as conditional on that inclusion rule. Also report the untrimmed 92 priced peers. Of the 73, 57 have a date. After a 25-row warm-up, the next 32 are evaluated one at a time using strictly older listings and withholding any shared brand. Ties in dates are not used as prior information.
 
-The regression fits log market cap. Ridge uses λ 10 on standardized log TVL and a centered measure of weekly movement. The latter is `1 / (1 + 20 × |g|)` with weekly change `g` as a fraction clipped to [−0.5, 1]. A five percentage point move halves this feature before centering. The sign enters as a separate continuous variable. Maturity is `years / (1 + years)`. Signed growth, maturity and eligible category indicators receive 12 times the base penalty. The intercept is free. Missing age takes the training median. Missing weekly terms contribute zero.
+The regression fits log market cap. Ridge uses λ 8 on standardized log TVL and a centered measure of weekly movement. The latter is `1 / (1 + 20 × |g|)` with weekly change `g` as a fraction clipped to [−0.5, 1]. A five percentage point move halves this feature before centering. The sign enters as a separate continuous variable. Maturity is `years / (1 + years)`. The same λ 8 applies to signed growth and maturity. Eligible sector indicators retain λ 96. The intercept is free. Missing age takes the training median. Missing weekly terms contribute zero.
 
-In v2.3 training weights are proportional to `sqrt(1 + years) × (1 + calm)`, normalized to mean one. Missing growth uses the training mean calm for weighting. The extra sector terms are an indicator for lending, staking, derivatives, bridge, privacy and collateral categories and `0.5 / (1 + category count)`. The former is an exploratory grouping with a fitted coefficient. The latter measures the scarcity of comparables. Both take the base penalty. No protocol name enters price regression. Omitting age or calm drops its contribution to training weights too.
+The sector count n comes from the training rows, using the lead category for pooled families. Scarcity r is 1 / (1 + 3√n) with ridge penalty 3. The largest observed training value is 0.25. Assigning 1 to unseen categories is extrapolation. Of 190 candidates, 47 have no same-sector peer, including seven LEAN rows. For 27 of the 47, standardized log TVL z is positive. Here we use z/2 to limit the effect of unusually high TVL without a sector reference. The other 20 receive the usual z. The sensitivity value shown in the detail multiplies the unrounded adjusted price by its size factor one more time, keeping all other inputs fixed. This restores the full log-size contribution. The rule is continuous at z = 0. It is a modeling assumption outside the support of the fitted data.
 
-All normalization, centering, imputation and category eligibility use the training split. Separate nested validation selects λ from 1, 3, 10 and 30 inside ten family folds, producing ×2.898 geometric miss (v2.2 gave ×2.847). Bands use the 80th percentile of absolute leave-family-out log errors, computed on each training split for the age-ordered test. These bands cover 25 of 32 cases. The displayed interval is symmetric on the log scale. The endpoints are scenario bounds, without a claim of calibrated conditional deciles. The ten pooled families split estimates and bounds by TVL.
+For service categories (lending, staking, derivatives, bridge, privacy or collateral), overlap uses the mean fraction of training records listing each chain. Multiply by (1 + r/2) / √chain_count to discount exposure spread across many networks. Its ridge penalty is 4. Unseen networks contribute zero. Non-service categories and empty chain lists receive zero overlap. A pooled family uses its union of networks. Category indicators require eight training rows. No protocol name enters the regression.
 
-| Candidate | Median miss | Geometric miss | P90 miss |
-|---|---:|---:|---:|
-| Sector ratio | 3.795 | 3.725 | 12.592 |
-| TVL | 1.659 | 2.345 | 7.456 |
-| TVL and sector | 1.660 | 2.351 | 7.385 |
-| Original M3, reevaluated | 1.747 | 2.377 | 6.403 |
-| ATLAS v2 | 1.728 | 2.358 | 7.025 |
-| ATLAS v2.2 | 1.613 | 2.316 | 7.671 |
-| ATLAS v2.3 | 1.575 | 2.284 | 7.229 |
-| Huber IRLS | 1.701 | 2.384 | 6.839 |
-| Size curve with a hinge | 1.924 | 2.425 | 6.994 |
-| v2.2 on all 92 priced peers | 1.987 | 4.127 | 32.767 |
-| v2.3 on all 92 priced peers | 1.929 | 4.098 | 27.440 |
+For weights alone, set n to zero outside services. Raw training weights are `(1 + years)^2 × (1 + calm)^1.5 / sqrt(1 + n/4)`, capped at 2.5 times their own training mean and then normalized to mean one. Effective sample size (squared sum divided by sum of squares) is 54.13 out of 73. The largest weight contributes 3.48% after capping. For missing growth the weight uses training-mean calm. Omitting age, calm or sector also removes that factor from weighting. The comparison model v3 uses λ 10, the prior service indicator, and weights proportional to `sqrt(1 + years) × (1 + calm)`.
 
-Each error is the absolute log difference. Exponentiate the median (midpoint for an even sample), mean or empirical P90, respectively. P90 uses zero-based index `floor(0.9 × n)`. The comparison with v2.2 uses the same records, age order, group exclusions and statistics. The new fit improves 18 of 32 cases, with 17 within a factor of two. Its worst miss is ×20.05 versus ×21.07. The leave-family-out geometric miss falls from ×2.865 to ×2.862. Removing both weekly terms raises the age-ordered geometric miss to ×2.340. Removing age raises it to ×2.296. For the untrimmed 92, the 45 age-ordered predictions still include a ×656.46 miss. Untrimmed leave-family-out error increases from ×4.368 to ×4.420. Only log TVL has a 90% bootstrap coefficient interval excluding zero among the four continuous inputs.
+All scaling, imputation, category counts and network frequencies use only training rows. In a separate diagnostic, ten outer family folds each choose weighted or uniform ridge and λ from 1, 3, 10, 30 via inner leave-family-out geometric error. The combined miss is 2.747×. This evaluates a selection procedure. The displayed model uses weighted λ 8. The check does not select the exponents, scarcity rule or category group. The displayed band uses the 80th percentile of absolute leave-family-out log errors from the training sample. Coverage increases from 25/32 to 26/32 for core and from 32/45 to 33/45 for the broad refit. Endpoints are symmetric on log scale and are approximate.
 
-Six overlapping warm-ups from 15 to 40 records in steps of five favor v2.3 over v2.2 on the median and geometric measures. These are sensitivity checks on one snapshot. Several model choices were explored on these data. Neither these checks nor the nested λ search independently validates the entire selection process. The model estimates conditional market value without modeling the timing of issuance.
+| Age-ordered test | Cases | Median | Geometric | P90 | Maximum |
+|---|---:|---:|---:|---:|---:|
+| TVL alone | 32 | 1.659 | 2.345 | 7.456 | — |
+| Core v3 | 32 | 1.575 | 2.284 | 7.229 | 20.049 |
+| Core v3.1 | 32 | 1.542 | 2.218 | 6.471 | 16.584 |
+| Core v3.2 | 32 | 1.519 | 2.204 | 6.464 | 15.656 |
+| Core v3.3 | 32 | 1.537 | 2.203 | 6.198 | 14.763 |
+| Core v3.4 | 32 | 1.524 | 2.148 | 6.166 | 12.145 |
+| All priced, v3 | 45 | 1.929 | 4.098 | 27.440 | 656.460 |
+| All priced, v3.1 | 45 | 1.896 | 3.971 | 23.101 | 638.878 |
+| All priced, v3.2 | 45 | 1.883 | 3.972 | 22.814 | 617.317 |
+| All priced, v3.3 | 45 | 1.892 | 3.927 | 22.765 | 526.521 |
+| All priced, v3.4 | 45 | 1.891 | 3.830 | 22.707 | 473.555 |
+| Core fit, all priced test, v3 | 45 | 2.763 | 3.862 | 35.674 | 448.223 |
+| Core fit, all priced test, v3.1 | 45 | 2.543 | 3.840 | 34.503 | 472.992 |
+| Core fit, all priced test, v3.2 | 45 | 2.558 | 3.812 | 34.210 | 465.906 |
+| Core fit, all priced test, v3.3 | 45 | 2.547 | 3.825 | 34.135 | 438.584 |
+| Core fit, all priced test, v3.4 | 45 | 2.575 | 3.597 | 34.124 | 419.564 |
+
+Each number is a multiplicative error. Exponentiate the median, mean, empirical P90 or maximum absolute log error. P90 uses zero-based index floor(0.9 × n). Compared with v3.3, 19/32 core errors improve, including four of six cases with no sector peer. Seventeen estimates land within 2×. The worst four average 8.748× geometrically, down from 9.057×. Anvil improves from 14.763× to 11.369×. Resupply worsens from 11.064× to 12.145× and becomes the largest core miss. Of 45 broad refits, 26 improve, including eight of nine with no sector peer. Rain remains the largest miss. The worst five average 77.525× versus 80.794×. In transfer, 28/45 improve while median error rises.
+
+Core leave-family-out geometric miss falls from 2.771× to 2.749×. Removing signed growth alone raises age-ordered geometric miss from 2.14791× to 2.14806×. Removing both weekly terms yields 2.21476× and removing age yields 2.21262×. Only the log TVL slope excludes zero among the four 90% continuous coefficient bootstrap intervals. Both placebos raise geometric error. Slug length improves median error. The average P10–P90 rank span widens from 24.95 to 30.91.
+
+Twelve additional partitions hash seed|group with SHA-256 and use the first eight hexadecimal digits modulo ten, seeds 0 through 11. Relative to v3.3, median error improves in 9/12 partitions, geometric error and worst decile in 12/12, P90 in 3/12 and maximum in 5/12. Mean P90 increases from 6.521× to 6.589×. These are overlapping splits. Thousands of exploratory variants, including transformations, regularization, size attenuation and weight rules, were evaluated on the same snapshot. The final choices reflect performance on these data. No independent future sample is available.
 
 ### Influence of each peer family
 
@@ -38,14 +57,18 @@ Refitting on the remaining families after each omission produces 73 estimates fo
 
 The penalized logistic model (λ 2) estimates current recorded status for 439 peers with 244 positives. Family labels define group splits. Their identity, symbols, capitalization and watchlist membership are excluded from the predictor vector. New features include the interaction of standardized log size with log age, squared size and a chain matching the first name stem. A label-blind snapshot aggregate uses `log1p(other TVL / $50M)` for all other records with the same non-generic stem, including infrastructure. This context is available for held-out families and requires no outcome data. Stem collisions and overlapping TVL remain possible. Network frequencies and scaling are fit within each training fold.
 
-At a 0.5 cutoff the original ten folds give 195 true positives and 149 true negatives. Brier falls from 0.1716 to 0.1512, AUC rises from 0.8187 to 0.8606. For a separate sensitivity check after selection, the group hash input was suffixed with `|confirm-1` through `|confirm-12` before modulo 10. The new fit improved both metrics on all 12 partitions, averaging 0.15566 versus 0.17356 for Brier and 0.85182 versus 0.81522 for AUC. These tests reuse the same snapshot. No status score enters price, rank or payout.
+The status model is unchanged. The ten family folds yield 195 true positives and 149 true negatives at 0.5. Brier score is 0.1512 and AUC is 0.8606. No status score enters price, rank or payout.
 
-The 190 rows use 21 playbooks over 32 categories. Each has eight steps. Three deposit sizes ($2k, $10k, $40k) and three presets produce 1,710 combinations. The base scenario uses a 10% distribution, a 30% haircut, 5% annual carry and $25/hour. The entry hurdle requires net ≥ 50% of cost. Break-even requires net ≥ 0. Review flags always withhold participation. No conservative case clears, 34 pass the base hurdle and 118 pass the optimistic hurdle at some tier. At each row’s selected tier, 98 cover costs at full base payout. None cover costs at 40% payout or at the lower valuation endpoint with full base payout. Costs and proportional allocations are comparison assumptions. Specific program availability, eligibility, principal recovery and reward schedules are unverified.
+The 190 rows use 21 playbooks over 32 categories. Each has eight steps. Three deposit sizes ($2k, $10k, $40k) and three presets produce 1,710 combinations. The base scenario uses a 10% distribution, a 30% haircut, 5% annual carry and $25/hour. The entry hurdle requires net ≥ 50% of cost. Break-even requires net ≥ 0. Review flags always withhold participation. No conservative case clears, 39 pass the base hurdle and 115 pass the optimistic hurdle at some tier. At each row’s selected tier, 96 cover costs at full base payout. At the selected tiers none cover costs at 40% payout or at the lower valuation endpoint with full base payout. Costs and proportional allocations are comparison assumptions. Specific program availability, eligibility, principal recovery and reward schedules are unverified.
+
+Use P for the hypothetical pool after haircut, C for capital and K for all-in cost. Pro rata pays P × C / (TVL + C). Holding P and K constant, break-even TVL is C × (P / K − 1). Splitting equally among N eligible participants instead pays P / N and covers cost through floor(P / K) people. The weekly step rounds both limits down using integer ten-thousandths of dollars for the presets. Tests cross-check the boundary on both sides with BigInt arithmetic. In the live scenario, payout scales P and zero payout returns a limit of zero. At unchanged deposits, a 10,000-person split covers 27 of the 190 plans. The board’s equal mode instead minimizes total costs among the three tiers, conditional on all deposits qualifying for the same allocation. This changes 140 deposits and covers costs for 30 rows, one flagged. Its break-even pool fraction equals 10,000 times the selected cost divided by the value after haircut. Grade, the static plan and its weekly thresholds remain pro rata at the original deposit. The simulator allows manual gas quotes. These are alternatives, never additive. Neither allocation affects value rank. A grade still requires pro rata net of at least half the cost.
+
+The snapshot contains no program minimum. The optional detail field filters both allocation rules locally. Tiers equal to the stated minimum still qualify. Applying a change resets the sliders and computes the plan again. Below-minimum capital hides net results. A minimum above $40,000 gives HOLD and no plan. A blank field models all three tiers without verifying eligibility. The comparison, ranking, saved board and exports use that baseline. At equal shares among 10,000 the unflagged counts covering costs are 29, 5, 0 and 0 for assumed floors of $2,000, $2,000.01, $10,000.01 and $40,000.01.
 
 ## Build checks
 
-- 190 rows, 40 watchlist entries, 22 family members, two review flags and 568 excluded records. Fingerprint `0b97f018` covers every field in the emitted row array.
-- 59,597 dashboard source bytes. All four files fit into 59,947 bytes of dossier text. The canonical dossier uses 452,633 bytes with SHA-256 `1d09bb2fe87c35d2c308c87e70392cf9b5617b79ccc1ea03fea5fdfd5cc28138`.
-- Board 1440 × 1132, detail 1440 × 1046, comparison 1440 × 1108. PNG checks cover dimensions, decoding, chunk CRCs and equality with dossier image streams.
-- Chromium exercised all 190 rows, sorting, search, comparison, keyboard, sliders, reset and exports. Compact mode fits at 360, 390, 1280 and 1440 px. All columns can scroll within the table on a narrow device. The capture audit reconstructs the raw top 20 and verifies both the exclusion count and the retained rows’ detail navigation.
-- The 37 tests run on Node 22.23.4 and 26.8.1. The local output audit reproduces the seven public requirements. The sealed scorer and competition judge run on make.fun.
+- 190 rows, 40 watchlist entries, 22 family members, two review flags and 568 excluded records. Fingerprint `4d04ccd0` covers every field in the emitted row array.
+- 59,869 dashboard bytes. The dossier contains 60,219 text bytes with no truncation. The canonical dossier uses 473,136 bytes with SHA-256 `381fa8b20d639db1ca04e98f823e0414ad70f01885d853e25a044c280ede985f`.
+- Board 1440 × 1255, detail 1440 × 1054, comparison 1440 × 1108. PNG checks cover dimensions, decoding, chunk CRCs and equality with dossier image streams.
+- Chromium exercised all 190 rows, sorting, search, comparison, keyboard, sliders, reset and exports. Compact mode fits at 360, 390, 620, 701, 768, 976, 1024, 1081, 1280 and 1440 px. All columns can scroll within the table on a narrow device. The capture audit reconstructs the raw top 20 and verifies both the exclusion count and the retained rows’ detail navigation.
+- The 59 tests run on Node 22.23.4 and 26.8.1. The local output audit reproduces the seven public requirements. The sealed scorer and competition judge run on make.fun.

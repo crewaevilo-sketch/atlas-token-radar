@@ -67,7 +67,7 @@ test('full source stays below 60,000 bytes',()=>{
 test('zero price leakage into individual predictions and uncertainty calibration',()=>{
   const comps=L.items.filter(r=>r.hasTok&&!r.infra&&r.mcap>=1e6&&r.mcap/r.tvl>=.02&&r.mcap/r.tvl<=20);
   const v=L.model.m3, pick=v.runs[9], changed=comps.map(p=>p.slug===pick.slug?{...p,mcap:p.mcap*2}:p);
-  const result=E.evaluate(changed,'shrink',10,null,true);
+  const result=E.evaluate(changed,'shrink',v.l,null,true);
   const other=result.runs[9];
   assert.equal(other.slug,pick.slug);
   assert.ok(Math.abs(other.e-pick.e-Math.log(2))<1e-9);
@@ -106,7 +106,7 @@ test('family update recomputes pooled features and share at a different TVL',()=
     const all=[{...r,tvl:r.tvl*2},...r.others].sort((a,b)=>b.tvl-a.tvl);
     const tvl=all.reduce((n,p)=>n+p.tvl,0),ages=all.map(p=>p.yrs).filter(y=>y!=null);
     const change7d=all.reduce((n,p)=>n+p.tvl*Math.min(100,Math.max(-50,p.change7d??0)),0)/tvl;
-    const prediction=L.model.fit.est({tvl,category:all[0].category,yrs:ages.length?Math.max(...ages):null,change7d});
+    const prediction=L.model.fit.est({tvl,chains:[...new Set(all.flatMap(p=>p.chains))],category:all[0].category,yrs:ages.length?Math.max(...ages):null,change7d});
     assert.equal(Math.round(Math.exp(prediction)*2*r.tvl/tvl),E.whatIf(L,r,2));
   }
 });
@@ -150,15 +150,19 @@ test('screenshot data and dashboard match the canonical dossier, with full PNG s
 });
 
 const priced=L.items.filter(p=>p.hasTok&&!p.infra&&p.mcap>=1e6&&p.mcap/p.tvl>=.02&&p.mcap/p.tvl<=20);
-test('v2.3 keeps sector flags independent of age, growth direction and move size',()=>{
+test('v3.4 keeps sector and chain terms independent of age, growth direction and move size',()=>{
  const f=L.model.fit;
  for(const p of priced){
   const input=(change7d,yrs=1)=>f.x({...p,change7d,yrs});
   const a=input(5),b=input(-5),c=input(null,null);
   assert.equal(a.length,7+f.cats.length);
   const n=priced.filter(q=>q.category===p.category).length;
-  assert.equal(a.at(-2),+/lend|staking|deriv|bridge|privacy|collateral/i.test(p.category));
-  assert.equal(a.at(-1),.5/(1+n));
+  const service=/lend|staking|deriv|bridge|privacy|collateral/i.test(p.category);
+  const freq=p.chains.map(c=>priced.filter(q=>q.chains.includes(c)).length);
+  const share=freq.length?freq.reduce((u,v)=>u+v,0)/freq.length/priced.length:0;
+  const rarity=1/(1+3*Math.sqrt(n));
+  assert.equal(a.at(-2),service?share*(1+rarity/2)/Math.sqrt(freq.length||1):0);
+  assert.equal(a.at(-1),rarity);
   assert.deepEqual(a.slice(5,-2),f.cats.map(k=>+(k===p.category)));
   assert.deepEqual(a.slice(5),b.slice(5));
   assert.deepEqual(a.slice(5),c.slice(5));
@@ -176,11 +180,11 @@ test('v2.3 keeps sector flags independent of age, growth direction and move size
  assert.ok(Math.abs(observed.reduce((s,p)=>s+f.x(p)[4],0))<1e-9);
 });
 test('all methods use the same valuation cohorts and independent term removals',()=>{
- const {ablation,m3,v2,wins,within2,ladder}=L.model;
+ const {ablation,m3,v2,v3,wins,within2,ladder}=L.model;
  assert.deepEqual(m3.runs.map(p=>[p.slug,p.n]),v2.runs.map(p=>[p.slug,p.n]));
- assert.equal(wins,m3.runs.filter((p,i)=>Math.abs(p.e)<Math.abs(v2.runs[i].e)).length);
+ assert.equal(wins,m3.runs.filter((p,i)=>Math.abs(p.e)<Math.abs(v3.runs[i].e)).length);
  assert.equal(within2,m3.runs.filter(p=>Math.abs(p.e)<=Math.log(2)).length);
- for(const other of [v2,ladder[1]]){
+ for(const other of [v2,v3,ladder[1]]){
   assert.ok(m3.wfMed<other.wfMed && m3.wfGeom<other.wfGeom);
  }
  for(const m of [m3,v2]){
@@ -206,13 +210,16 @@ test('age ordering is strict and changing the evaluation start preserves both er
   const model=E.trainValue(train,kind);
   return Math.log(p.mcap)-model.est(p);
  });
- const current=errors('shrink'),prev=errors('v2');
+ const current=errors('shrink'),prev=errors('v2'),v3=errors('v3');
+ assert.deepEqual(v3.slice(10),L.model.v3.runs.map(r=>r.e));
  assert.deepEqual(current.slice(10),L.model.m3.runs.map(r=>r.e));
  assert.deepEqual(prev.slice(10),L.model.v2.runs.map(r=>r.e));
  for(const start of [15,20,25,30,35,40]){
   const a=current.slice(start-15),b=prev.slice(start-15);
   assert.ok(E.medianMiss(a)<E.medianMiss(b));
   assert.ok(E.missFactor(a)<E.missFactor(b));
+  assert.ok(E.medianMiss(a)<E.medianMiss(v3.slice(start-15)));
+  assert.ok(E.missFactor(a)<E.missFactor(v3.slice(start-15)));
  }
 });
 test('1,710 tier scenarios reprice downside at fixed costs, including family splits',()=>{
@@ -307,23 +314,313 @@ test('weighted ridge equals independent square-root rescaling of the training sa
  const f=L.model.fit,weights=priced.map(p=>{
   const growth=Math.min(100,Math.max(-50,p.change7d))/100;
   const calm=p.change7d==null?f.avgCalm:1/(1+20*Math.abs(growth));
-  return Math.sqrt(1+(p.yrs??f.age))*(1+calm);
+  const n=/lend|staking|deriv|bridge|privacy|collateral/i.test(p.category)
+   ?priced.filter(q=>q.category===p.category).length:0;
+  return (1+(p.yrs??f.age))**2*(1+calm)**1.5/Math.sqrt(1+n/4);
  });
  const avg=weights.reduce((a,b)=>a+b,0)/weights.length;
- const scaled=weights.map(w=>Math.sqrt(w/avg));
+ const bounded=weights.map(w=>Math.min(w,2.5*avg));
+ assert.ok(bounded.some((w,i)=>w<weights[i]));
+ const total=bounded.reduce((a,b)=>a+b,0);
+ const ess=total**2/bounded.reduce((a,b)=>a+b*b,0);
+ assert.ok(ess>54 && Math.abs(f.ess-ess)<1e-8);
+ const scaled=bounded.map(w=>Math.sqrt(w*weights.length/total));
  const X=priced.map((p,i)=>f.x(p).map(x=>x*scaled[i]));
  const y=priced.map((p,i)=>Math.log(p.mcap)*scaled[i]);
- const pen=[0,1,12,12,1,...f.cats.map(()=>12),1,1];
- const ref=E.fitRidge(X,y,10,pen).beta;
+ const pen=[0,1,1,1,1,...f.cats.map(()=>12),.5,.375];
+ assert.equal(L.model.m3.l,8);
+ const ref=E.fitRidge(X,y,8,pen).beta;
  ref.forEach((b,i)=>assert.ok(Math.abs(b-f.beta[i])<1e-9));
 });
-test('v2.3 reduces both extreme errors on identical core and untrimmed cohorts',()=>{
+test('v3.4 reduces both extreme errors vs v3 on identical core and untrimmed cohorts',()=>{
  const wide=L.items.filter(p=>p.hasTok&&!p.infra&&p.mcap);
  for(const peers of [priced,wide]){
-  const [a,b]=['v22','shrink'].map(k=>E.evaluate(peers,k,10,null,true));
+  const [a,b]=['v3','shrink'].map(k=>E.evaluate(peers,k,undefined,null,true));
   assert.deepEqual(a.runs.map(p=>[p.slug,p.n]),b.runs.map(p=>[p.slug,p.n]));
   const worst=m=>Math.max(...m.runs.map(p=>Math.abs(p.e)));
+  assert.equal(a.runs.length,peers===priced?32:45);
+  assert.ok(Math.abs(a.tail-(peers===priced?7.229331:27.439879))<1e-6);
   assert.ok(b.tail<a.tail&&worst(b)<worst(a));
+  const worstDecile=m=>E.missFactor(m.runs.map(p=>Math.abs(p.e))
+   .sort((x,y)=>y-x).slice(0,Math.ceil(m.runs.length/10)));
+  assert.ok(worstDecile(b)<worstDecile(a));
+  assert.ok(b.looGeom<a.looGeom);
   assert.ok(b.wfGeom<a.wfGeom&&b.wfMed<a.wfMed);
  }
+});
+
+test('chain exposure uses only training networks, with zero for new or empty sets',()=>{
+ const f=E.trainValue(priced,'shrink');
+ const p={...priced[0],category:'Lending'};
+ const fraction=c=>priced.filter(q=>q.chains.includes(c)).length/priced.length;
+ const x=chains=>f.x({...p,chains}).at(-2);
+ assert.equal(x([]),0);
+ assert.equal(x(['Unseen']),0);
+ const count=priced.filter(q=>q.category===p.category).length;
+ const lift=1+.5/(1+3*Math.sqrt(count));
+ assert.equal(x(['Ethereum','Unseen']),fraction('Ethereum')/2*lift/Math.sqrt(2));
+ assert.equal(x(['Ethereum','Base']),x(['Base','Ethereum']));
+ assert.equal(f.est({...p,slug:'renamed',name:'Changed',mcap:0,symbol:'NEW'}),f.est(p));
+ const other=E.trainValue(priced.filter(q=>!q.chains.includes('Base')),'shrink');
+ assert.equal(other.x({...p,chains:['Base']}).at(-2),0);
+});
+
+test('all service and network features disappear together in the sector ablation',()=>{
+ const f=E.trainValue(priced,'noSector');
+ for(const p of priced) {
+  assert.equal(f.x(p).length,5);
+  assert.equal(f.est(p),f.est({...p,chains:['Unseen'],category:'Other'}));
+ }
+});
+
+test('identical age and missing dates never enter an age-ordered test fit',()=>{
+ const dated=priced.filter(p=>p.yrs!=null).sort((a,b)=>b.yrs-a.yrs);
+ const first=dated[25];
+ const full=[...priced,{...first,slug:'extra',stem:'extra',mcap:9e10,chains:['New']}];
+ const predicted=E.evaluate(full,'shrink',undefined,null,true).runs;
+ const a=L.model.m3.runs[0],b=predicted.find(p=>p.slug===first.slug);
+ assert.deepEqual(a,b);
+ const hidden=priced.map(p=>p.yrs==null?{...p,mcap:p.mcap*100,chains:['New']}:p);
+ assert.deepEqual(E.evaluate(hidden,'shrink',undefined,null,true).runs,L.model.m3.runs);
+});
+
+test('pricing on core peers improves geometric and P90 errors on all dated holdouts',()=>{
+ const all=L.items.filter(p=>p.hasTok&&!p.infra&&p.mcap&&p.yrs!=null)
+  .sort((a,b)=>b.yrs-a.yrs).slice(25);
+ const ignored=new Set(['project','protocol','finance','network','capital','digital','defi']);
+ const group=p=>p.stem.length>=3&&!ignored.has(p.stem)?p.stem:p.slug;
+ const errors=kind=>all.map(p=>{
+  const tr=priced.filter(q=>q.yrs!=null&&q.yrs>p.yrs&&group(q)!==group(p));
+  return Math.abs(Math.log(p.mcap)-E.trainValue(tr,kind).est(p));
+ });
+ const a=errors('v3'),b=errors('shrink');
+ assert.equal(b.length,45);
+ assert.ok(E.missFactor(b)<E.missFactor(a));
+ assert.ok(E.quantile(b,.9)<E.quantile(a,.9));
+ assert.ok(E.medianMiss(b)<E.medianMiss(a));
+});
+
+test('v3.4 aggregate TVL for the top twenty reconciles to raw records',()=>{
+ const raw=S.protocols.filter(p=>p.symbol==null&&p.gecko_id==null&&!(p.mcap_usd>0))
+  .sort((a,b)=>b.tvl_usd-a.tvl_usd).slice(0,20);
+ const retained=new Set(B.map(p=>p.slug));
+ const total=a=>Math.round(a.reduce((s,p)=>s+p.tvl_usd,0));
+ const dropped=raw.filter(p=>!retained.has(p.slug));
+ assert.equal(total(raw),106270314898);
+ assert.equal(total(dropped),99181062348);
+ assert.ok(dropped.every(p=>L.items.find(q=>q.slug===p.slug).lane==='INFRA'));
+ assert.ok(rows.filter(p=>!p.onWatchlist).every(p=>!p.infra&&!p.hasTok&&!p.warning));
+});
+
+test('v3.4 all 1,710 capital and preset combinations have an exact break-even boundary',()=>{
+ let cases=0;
+ for(const p of rows)for(const a of p.farm.ladder)for(const [key,t] of Object.entries(a.byPreset)){
+  const preset=E.PRESETS[key],pot=p.implied*(1-preset.tgeHaircut)*preset.poolPct;
+  assert.ok(Math.abs(t.pool-pot)<1e-6);
+  assert.ok(Math.abs(pot*a.C/(p.tvl+a.C)-t.gross)<1e-6);
+  assert.ok(Number.isInteger(t.limit)&&t.limit>0);
+  assert.ok(pot/t.limit>=t.cost&&pot/(t.limit+1)<t.cost);
+  const cutoff=t.cutoff;
+  // Both preset fractions are exact percentages, cost is in cents.
+  // Cross-multiply in 1/10000 dollars so a true tie cannot round below zero.
+  const amount=BigInt(p.implied)*BigInt(Math.round(preset.poolPct*100))*BigInt(100-Math.round(preset.tgeHaircut*100));
+  const cost=BigInt(Math.round(t.cost*100))*100n;
+  assert.ok(Math.abs(t.cost*100-Math.round(t.cost*100))<1e-8);
+  assert.ok(Number.isSafeInteger(cutoff)&&Number.isSafeInteger(Number(amount)*a.C));
+  assert.equal(BigInt(cutoff)+BigInt(a.C),amount*BigInt(a.C)/cost);
+  const surplus=tvl=>amount*BigInt(a.C)-cost*BigInt(tvl+a.C);
+  assert.ok(surplus(cutoff)>=0n&&surplus(cutoff+1)<0n);
+  assert.equal(BigInt(t.limit),amount/cost);
+  if(key==='base'&&a.C===p.farm.bestC){
+   const line=B[p.rank-1].farm_steps[4];
+   assert.ok(line.includes(E.fmtUsd(cutoff)+' TVL'));
+   assert.ok(line.includes(E.fmtNum(t.limit)+' equal shares'));
+  }
+  cases++;
+ }
+ assert.equal(cases,1710);
+});
+
+test('equal allocation can change net signs without changing rank, grade or the saved plan',()=>{
+ const net=p=>p.farm.tier.pool/10000-p.farm.tier.cost;
+ const covered=rows.filter(p=>net(p)>=0);
+ assert.equal(covered.length,27);
+ assert.equal(rows.filter(p=>p.farm.tier.base>=0).length,96);
+ assert.ok(covered.every(p=>p.farm.tier.base<0&&p.farm.label==='SKIP'));
+ assert.ok(rows.every(p=>p.farm.tier.bear<0&&p.farm.tier.lowNet<0));
+ assert.deepEqual(B,E.toBoard(L));
+});
+
+test('age-ordered P90 and maximum remain below archived v3.1 on both cohorts',()=>{
+ for(const [peers,tail,worst] of [[priced,6.471106,16.58437],[L.items.filter(p=>p.hasTok&&!p.infra&&p.mcap),23.101297,638.87841]]){
+  const result=E.evaluate(peers,'shrink',8,null,true);
+  assert.ok(result.tail<tail);
+  assert.ok(Math.max(...result.runs.map(r=>Math.exp(Math.abs(r.e))))<worst);
+ }
+});
+
+test('equal rewards use the least costly eligible tier instead of the pro rata choice',()=>{
+ const ample=p=>p.farm.flat.limit>=1e4;
+ for(const p of rows){
+  const {flat,ladder}=p.farm;
+  assert.equal(flat.cost,Math.min(...ladder.map(a=>a.base.cost)));
+  for(const a of ladder){
+   assert.ok(flat.pool/1e4-flat.cost>=a.base.pool/1e4-a.base.cost);
+   assert.ok(flat.limit>=a.base.limit);
+  }
+  const breakEvenFraction=1e3*flat.cost/flat.pool;
+  assert.ok(Math.abs(p.implied*(1-E.PRESETS.base.tgeHaircut)*breakEvenFraction/1e4-flat.cost)<1e-8);
+  if(p.warning)assert.equal(p.farm.label,'SKIP');
+ }
+ assert.equal(rows.filter(r=>r.farm.bestC!==r.farm.flat.C).length,140);
+ assert.equal(rows.filter(ample).length,30);
+ assert.equal(rows.filter(p=>!p.warning&&ample(p)).length,29);
+});
+
+test('v3.4 reduces age-ordered P90 and worst errors against v3.2 on both samples',()=>{
+ for(const [peers,p90,max] of [[priced,6.464263,15.655728],[L.items.filter(p=>p.hasTok&&!p.infra&&p.mcap),22.814094,617.317065]]){
+  const result=E.evaluate(peers,'shrink',8,null,true);
+  assert.ok(result.tail<p90);
+  assert.ok(Math.max(...result.runs.map(r=>Math.exp(Math.abs(r.e))))<max);
+ }
+});
+
+test('sector support is training-only and unseen sectors are marked as extrapolations',()=>{
+ const fit=E.trainValue(priced,'shrink');
+ for(const sector of new Set(priced.map(p=>p.category))){
+  const p=priced.find(p=>p.category===sector);
+  const held=E.trainValue(priced.filter(r=>r.category!==sector),'shrink');
+  assert.equal(held.x(p).at(-1),1);
+  assert.ok(fit.x(p).at(-1)<=.25);
+  assert.equal(held.est(p),held.est({...p,mcap:1e10}));
+ }
+ assert.equal(rows.filter(p=>p.support===0).length,47);
+ for(const p of rows.filter(p=>!p.others.length))
+  assert.equal(p.support,priced.filter(q=>q.category===p.category).length);
+});
+
+test('nested family folds independently select between weighted and uniform ridge',()=>{
+ const ignored=new Set(['project','protocol','finance','network','capital','digital','defi']);
+ const family=p=>p.stem.length>=3&&!ignored.has(p.stem)?p.stem:p.slug;
+ const fold=p=>{
+  let hash=2166136261;
+  for(const c of family(p))hash=Math.imul(hash^c.charCodeAt(0),16777619)>>>0;
+  return hash%10;
+ };
+ const errors=[];
+ for(let i=0;i<10;i++){
+  const train=priced.filter(p=>fold(p)!==i);
+  let best=Infinity,fit;
+  for(const kind of ['shrink','uniform'])for(const l of [1,3,10,30]){
+   const losses=train.map(p=>{
+    const inner=train.filter(q=>family(q)!==family(p));
+    return Math.abs(Math.log(p.mcap)-E.trainValue(inner,kind,l).est(p));
+   });
+   const score=losses.reduce((a,b)=>a+b,0);
+   if(score<best){best=score;fit=E.trainValue(train,kind,l);}
+  }
+  assert.equal(E.trainValue(train,'uniform').ess,train.length);
+  for(const p of priced.filter(p=>fold(p)===i))errors.push(Math.log(p.mcap)-fit.est(p));
+ }
+ assert.equal(errors.length,priced.length);
+ assert.ok(Math.abs(E.missFactor(errors)-L.model.m3.nested)<1e-10);
+});
+
+test('each minimum excludes lower tiers from both allocations and recomputes plan costs',()=>{
+ for(const [floor,first,covered] of [[0,2000,29],[2000,2000,29],[2000.01,10000,5],[10000,10000,5],[10000.01,40000,0],[40000,40000,0],[40000.01,null,0]]){
+  let n=0;
+  for(const p of rows){
+   const farm=E.gradeFarm(p,floor);
+   for(const tier of farm.ladder)if(tier.C<floor)assert.deepEqual(tier.passes,[]);
+   if(!first){
+    assert.equal(farm.label,'HOLD');
+    assert.equal(farm.tier,undefined);
+    assert.equal(farm.flat,undefined);
+    continue;
+   }
+   const eligible=p.farm.ladder.filter(t=>t.C>=floor);
+   assert.equal(farm.flat.C,first);
+   assert.equal(farm.flat.cost,Math.min(...eligible.map(a=>a.base.cost)));
+   assert.equal(farm.passes.length,Math.max(...eligible.map(t=>t.passes.length)));
+   assert.ok(farm.tier.C>=floor);
+   if(p.warning)assert.equal(farm.label,'SKIP');
+   else if(farm.flat.limit>=10000)n++;
+   const plan=E.buildFarmSteps({...p,farm});
+   assert.ok(plan.strings[1].includes('minimum ≤ '+E.fmtUsd(farm.tier.C)));
+   assert.ok(Math.abs(plan.totalCashUsd+farm.tier.timeCost-farm.tier.cost)<1e-8);
+  }
+  assert.equal(n,covered);
+ }
+ assert.deepEqual(B,E.toBoard(L));
+});
+
+test('v3.4 improves median, geometric error, P90, worst decile and max on both v3.3 cohorts',()=>{
+ for(const [peers,reference,hits] of [
+  [priced,[1.537283,2.203330,6.197955,9.056751,14.762754],26],
+  [L.items.filter(p=>p.hasTok&&!p.infra&&p.mcap),[1.891597,3.927447,22.765380,80.793501,526.520614],33]
+ ]){
+  const m=E.evaluate(peers,'shrink',8,null,true);
+  const a=m.runs.map(r=>Math.abs(r.e)).sort((u,v)=>u-v),n=a.length;
+  const mid=Math.exp((a[Math.floor(n/2)]+a[Math.floor((n-1)/2)])/2);
+  const geo=xs=>Math.exp(xs.reduce((s,x)=>s+x,0)/xs.length);
+  const measured=[mid,geo(a),Math.exp(a[Math.floor(n*.9)]),geo(a.slice(-Math.ceil(n/10))),Math.exp(a[n-1])];
+  for(const [j,x] of measured.entries())assert.ok(x<reference[j],n+' rows, metric '+j);
+  assert.equal(m.worst,measured[4]);
+  assert.equal(m.runs.filter(r=>Math.abs(r.e)<=r.w).length,hits);
+ }
+});
+
+test('only unsupported above-mean log TVL receives half the usual size effect',()=>{
+ const f=L.model.fit,anchor=Math.exp(f.mu);
+ for(const x of [-4,-1,-.1,0,.1,1,4]){
+  const a={...priced[0],tvl:anchor*Math.exp(x*f.scale)};
+  const b={...a,category:'Unseen sector'};
+  assert.ok(Math.abs(f.x(a)[1]-x)<1e-12);
+  assert.ok(Math.abs(f.x(b)[1]-(x>0?x/2:x))<1e-12);
+  assert.equal(f.x(b).at(-1),1);
+  assert.equal(f.x(b).at(-2),0);
+  assert.equal(f.est(b),f.est({...b,mcap:1e11,name:'Other name',slug:'other-slug'}));
+ }
+});
+
+test('the full-slope scenario reconstructs the unadjusted pooled value from every affected row',()=>{
+ const f=L.model.fit;
+ let adjusted=0;
+ for(const p of rows){
+  const tvl=p.tvl+p.others.reduce((s,x)=>s+x.tvl,0);
+  const effect=f.beta[1]*(Math.log(tvl)-f.mu)/f.scale;
+  const limited=!p.support&&effect>0;
+  assert.ok(Math.abs(Math.log(p.waterfall.TVL)-(limited?effect/2:effect))<1e-10);
+  if(!limited)continue;
+  const base=Object.entries(p.waterfall).filter(([k])=>k!=='TVL').reduce((v,[,factor])=>v*factor,1);
+  assert.ok(Math.abs(base*Math.exp(effect)/p.fullSize-1)<1e-10);
+  assert.ok(p.fullSize>p.implied);
+  adjusted++;
+ }
+ assert.equal(adjusted,27);
+});
+
+test('sector support and network breadth use only the held-in peers',()=>{
+ const p={...priced[0],category:'Lending',chains:['Ethereum']};
+ const used=priced.filter(x=>x.category!==p.category);
+ const f=E.trainValue(used,'shrink');
+ assert.equal(f.x(p).at(-1),1);
+ const freq=used.filter(x=>x.chains.includes('Ethereum')).length/used.length;
+ assert.ok(Math.abs(f.x(p).at(-2)-1.5*freq)<1e-12);
+ assert.equal(f.x({...p,chains:[]}).at(-2),0);
+ assert.equal(f.x({...p,chains:['New network']}).at(-2),0);
+ assert.ok(f.x({...p,chains:['Ethereum','New network']}).at(-2)<f.x(p).at(-2));
+ const withOne=E.trainValue([...used,p],'shrink');
+ assert.equal(withOne.x(p).at(-1),.25);
+ assert.equal(E.trainValue(used,'noSector').x(p).length,5);
+});
+
+
+test('an exact TVL tie is retained in a regenerated plan at an alternate deposit',()=>{
+ const p=rows.find(x=>x.slug==='decibel');
+ assert.ok(p);
+ const tier=E.farmTier(p,2000);
+ assert.equal(tier.cutoff,12354225);
+ const plan=E.buildFarmSteps({...p,farm:{...p.farm,tier}});
+ assert.ok(plan.strings[4].includes('$12,354,225 TVL'));
 });

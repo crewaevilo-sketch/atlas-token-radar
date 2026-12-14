@@ -146,3 +146,64 @@ test('7. Determinism & gate budgets: Node 22 x2 + current Node byte-identical, <
     rmSync(tmp, { recursive: true, force: true });
   }
 });
+
+test('v3 screening reconciles raw token fields, all exclusions and the 190 ranks', () => {
+  const ranked = new Set(board.map(r => r.slug));
+  const removed = new Map(ledger.notRanked.map(r => [r.slug, r]));
+  const seen = new Set();
+  let tokens = 0, setAside = 0;
+  for (const p of snap.protocols) {
+    assert.ok(!seen.has(p.slug));
+    seen.add(p.slug);
+    const token = p.symbol !== null || p.gecko_id !== null || p.mcap_usd > 0;
+    const omitted = removed.get(p.slug);
+    assert.equal(ranked.has(p.slug), !omitted, p.slug);
+    if (token) {
+      tokens++;
+      assert.equal(omitted?.lane, 'TOKEN', p.slug);
+    } else if (omitted) {
+      setAside++;
+      assert.ok(['INFRA', 'SIBLING'].includes(omitted.lane));
+      assert.ok(omitted.whyNotRanked && !omitted.onWatchlist);
+    }
+  }
+  assert.deepEqual([seen.size, tokens, setAside, ranked.size], [758, 416, 152, 190]);
+  assert.equal(seen.size - tokens - setAside, board.length);
+});
+
+test('v3 TVL positions use only records without token data, before screening', () => {
+  const noToken = snap.protocols.filter(p =>
+    p.gecko_id === null && p.symbol === null && !(p.mcap_usd > 0));
+  const first = noToken.sort((a,b) => b.tvl_usd - a.tvl_usd).slice(0,20);
+  const retained = first.flatMap((p,i) => {
+    const record = board.find(r => r.slug === p.slug);
+    return record ? [[i+1,record.rank]] : [];
+  });
+  assert.deepEqual(retained, [[14,1],[15,2],[20,3]]);
+  assert.equal(first.length-retained.length, ledger.naiveTop20Excluded);
+  assert.deepEqual(first.slice(0,6).map(p => p.category),
+    ['CEX','CEX','CEX','Bridge','Liquid Staking','Bridge']);
+});
+
+test('v3 screens by evidence even if a record is renamed or reordered', () => {
+  const original = snap.protocols.find(x => x.category === 'Bridge' &&
+    !x.gecko_id && !x.symbol && !x.mcap_usd && !snap.watchlist.includes(x.slug));
+  assert.ok(original);
+  const sample = { ...original, name:'Example Neutral', slug:'example-neutral' };
+  const replaced = { ...snap, protocols:[sample,...snap.protocols.slice().reverse()] };
+  const lane = () => Engine.classify(replaced).find(p => p.slug === sample.slug);
+  assert.equal(lane().lane, 'INFRA');
+  sample.category = 'Lending';
+  assert.equal(lane().lane, sample.tvl_usd >= snap.floor_usd ? 'OFFLIST' : 'EARLY');
+  sample.gecko_id = 'example-neutral';
+  assert.equal(lane().lane, 'TOKEN');
+  sample.gecko_id = null;
+  sample.mcap_usd = 123;
+  assert.equal(lane().lane, 'TOKEN');
+});
+
+test('v3.4 regression snapshot covers values, intervals, warnings and complete farm plans', () => {
+  assert.equal(fp, '4d04ccd0');
+  const digest = createHash('sha256').update(JSON.stringify(board)).digest('hex');
+  assert.equal(digest,'995d25a1973832a5af2c604741c2e8c3afd05756161b49fbc3680280121da249');
+});
