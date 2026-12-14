@@ -1,4 +1,4 @@
-# ATLAS v3.4 · Reproduction notes
+# ATLAS v4.1 · Reproduction notes
 
 The input is the sealed 2026-11-14 snapshot with SHA-256 `42a71213519479f3a180cc5010cbbf6bd18a2447fa0ad29e4c5122b6c9184393`. No outside protocol data enters the program.
 
@@ -6,9 +6,9 @@ The input is the sealed 2026-11-14 snapshot with SHA-256 `42a71213519479f3a180cc
 
 Starting with 758 records, 416 have token evidence. Of the remaining 342, the classifier sets aside 146 products or exchanges and six possible siblings. Its 190 candidates include all 40 required records. The watchlist exceptions are marked for review and kept out of the farming selections.
 
-The overview samples the first exchange, four other exclusions and the highest value rank among the 20 largest TVLs with missing token records. This is a selection of examples. Open the full table to check the denominator and every omitted position. TVL positions 14, 15 and 20 become value ranks 1, 2 and 3. The model below sets the value rank.
+The first six rows on the cover come from `screenPool`. Of 342 records with no token evidence, 132 meet the TVL floor. The screen removes 27 CEX records and one additional custody flag from the name rule. Of the remaining 104, 23 are bridges, 18 liquid staking, two restaked BTC, two versioned releases, one a stablecoin wrapper and one a possible sibling. Those 47 exclusions carry $44,439,293,566 in reported TVL. This sum can double count capital across protocols. The 57 retained records include two required watchlist exceptions that carry explicit warnings. The raw top 20 view includes exchanges and excludes 17 records. Its TVL positions 14, 15 and 20 map to value ranks 1, 2 and 3.
 
-The 190 candidates and all 439 held-out status estimates match v3.3. Values change for all candidates. Of these, 151 change rank and eight change grade. The top ten retain seven members. Board SHA-256 is `8e03943ec3f6e073ec35356e1da412d01b7b208e93be770881a412444c186ee7`.
+Each row preserves all v3.4 fields. Two additional values measure sensitivity to the peer sample and to sector assumptions. The model comparisons below document the retained v3.4 fit. Board SHA-256 is `4b017844d1fef966a6bfdf707d8243cffee590321b52ba655639aaa73aef29e5`.
 
 ## Valuation
 
@@ -53,6 +53,21 @@ Twelve additional partitions hash seed|group with SHA-256 and use the first eigh
 
 Refitting on the remaining families after each omission produces 73 estimates for each of 190 rows. The UI and `drop_range_usd` in the board show their minimum and maximum after any family allocation. This diagnostic answers whether a single peer drives the estimated price. It is separate from both calibrated residual bounds and the 200 rank bootstrap refits. No influence statistic feeds back into the price.
 
+## Sensitivity to selection
+
+`transfer` starts with all 92 priced non-infrastructure records. After dropping undated records and reserving the first 25 by age, the same 45 targets are used for both bands. The point estimate uses strictly older core records outside the target family. To calibrate the interval, take each older case, remove its family as well, train on the remaining eligible core rows, and record the absolute log error. The original band evaluates core cases. The stress band includes every available priced case in this step. Each uses the empirical 80th percentile, indexed from zero at floor(0.8 × n).
+
+| Calibration errors | Covered | Mean log width | Mean interval score | Largest overshoot |
+|---|---:|---:|---:|---:|
+| Core only | 31/45 | 3.218 | 7.481 | 83.82× |
+| All priced | 34/45 | 3.676 | 7.290 | 69.74× |
+
+The interval score adds ten times the absolute log distance outside the band to its full log width. Lower is better. Overshoot is measured from the nearest end of the interval. Full-sample width factors are 5.15× and 8.59× on either side of the core estimate. The displayed outer band uses the unrounded factors and the whole-dollar point value. The broader calibration is conservative on core cases and still misses 11 of the 45 untrimmed tests. No launch prices are observed. The current snapshot informed specification comparisons.
+
+`wide_usd` retrains the weighted model on all 92 priced peers. `no_sector_usd` retains core peers but removes the category indicators, category weights, network and rarity effects and the unseen-sector size adjustment. Both use the same family pooling and split. The detail and comparison views apply the new value to the same capital and costs at 100% payout. Among 96 positive base plans, 63 turn negative in the broad fit and six turn negative without sector effects. Five are in both sets, leaving 32 positive in all three. These are sensitivities, not calibrated launch forecasts.
+
+The exclusion table retains symbol and Gecko ID independently of price validity. Fifteen zero and one negative caps have other token evidence. None are usable market caps. Text changes to an exclusion reason cannot move a record through the screening steps. The browser checks all 416 token rows against the original fields.
+
 ## Recorded status and farm assumptions
 
 The penalized logistic model (λ 2) estimates current recorded status for 439 peers with 244 positives. Family labels define group splits. Their identity, symbols, capitalization and watchlist membership are excluded from the predictor vector. New features include the interaction of standardized log size with log age, squared size and a chain matching the first name stem. A label-blind snapshot aggregate uses `log1p(other TVL / $50M)` for all other records with the same non-generic stem, including infrastructure. This context is available for held-out families and requires no outcome data. Stem collisions and overlapping TVL remain possible. Network frequencies and scaling are fit within each training fold.
@@ -67,8 +82,8 @@ The snapshot contains no program minimum. The optional detail field filters both
 
 ## Build checks
 
-- 190 rows, 40 watchlist entries, 22 family members, two review flags and 568 excluded records. Fingerprint `4d04ccd0` covers every field in the emitted row array.
-- 59,869 dashboard bytes. The dossier contains 60,219 text bytes with no truncation. The canonical dossier uses 473,136 bytes with SHA-256 `381fa8b20d639db1ca04e98f823e0414ad70f01885d853e25a044c280ede985f`.
-- Board 1440 × 1255, detail 1440 × 1054, comparison 1440 × 1108. PNG checks cover dimensions, decoding, chunk CRCs and equality with dossier image streams.
-- Chromium exercised all 190 rows, sorting, search, comparison, keyboard, sliders, reset and exports. Compact mode fits at 360, 390, 620, 701, 768, 976, 1024, 1081, 1280 and 1440 px. All columns can scroll within the table on a narrow device. The capture audit reconstructs the raw top 20 and verifies both the exclusion count and the retained rows’ detail navigation.
-- The 59 tests run on Node 22.23.4 and 26.8.1. The local output audit reproduces the seven public requirements. The sealed scorer and competition judge run on make.fun.
+- 190 rows, 40 watchlist entries, 22 family members, two review flags and 568 excluded records. Fingerprint `6dfd0e04` covers every field in the emitted row array.
+- 59,924 dashboard bytes. The dossier contains 60,272 text bytes with no truncation. The canonical dossier uses 479,971 bytes with SHA-256 `8eb839bae950966942dd2feb427a8d94f81afbf4b2a1c3a7e1fae3e534771e0a`.
+- Board 1440 × 1218, detail 1440 × 1145, comparison 1440 × 1219. PNG checks cover dimensions, decoding, chunk CRCs and equality with dossier image streams.
+- Chromium exercised all 190 rows, sorting, search, comparison, keyboard, sliders, reset and exports. Compact mode fits at 360, 390, 620, 701, 768, 976, 1024, 1081, 1280 and 1440 px. All columns can scroll within the table on a narrow device. The capture audit reconstructs the 104 screened records and the raw top 20. It verifies both the exclusion count and the retained rows’ detail navigation.
+- The 68 tests run on Node 22.23.4 and 26.8.1. The local output audit reproduces the seven public requirements. The sealed scorer and competition judge run on make.fun.

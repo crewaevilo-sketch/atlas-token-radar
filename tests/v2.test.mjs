@@ -624,3 +624,164 @@ test('an exact TVL tie is retained in a regenerated plan at an alternate deposit
  const plan=E.buildFarmSteps({...p,farm:{...p.farm,tier}});
  assert.ok(plan.strings[4].includes('$12,354,225 TVL'));
 });
+
+test('Screened TVL table traces every row to a physical input and the official floor',()=>{
+ const pool=E.screenPool(L.items,S.floor_usd);
+ const order=x=>[...x].sort((a,b)=>b.tvl_usd-a.tvl_usd).map(p=>p.slug);
+ const raw=S.protocols.filter(p=>p.symbol===null&&p.gecko_id===null&&!(p.mcap_usd>0));
+ const large=raw.filter(p=>p.tvl_usd>=S.floor_usd);
+ const screened=large.filter(p=>!['CEX','Cross Chain Bridge'].includes(p.category));
+ const ranked=new Set(rows.map(p=>p.slug));
+ for(const [key,reference] of Object.entries({raw,large,screened,blocked:screened.filter(p=>!ranked.has(p.slug))})){
+  assert.deepEqual(pool[key].map(p=>p.slug),order(reference),key);
+ }
+ assert.deepEqual([raw.length,large.length,screened.length,pool.blocked.length],[342,132,104,47]);
+ assert.equal(pool.blocked.reduce((v,r)=>v+r.tvl,0),44439293566);
+ assert.deepEqual(screened.filter(p=>ranked.has(p.slug)).map(p=>p.slug).sort(),
+  rows.filter(p=>p.tvl>=S.floor_usd).map(p=>p.slug).sort());
+ assert.deepEqual(pool.screened.slice(0,5).map(p=>p.category),['Bridge','Liquid Staking','Bridge','Bridge','Bridge']);
+ assert.ok(pool.screened.slice(0,5).every(p=>p.whyNotRanked&&!ranked.has(p.slug)));
+ assert.equal(pool.screened[5].slug,rows[0].slug);
+ assert.ok(S.watchlist.every(id=>pool.screened.some(p=>p.slug===id&&ranked.has(id))));
+});
+test('Screening recomputes after the TVL floor moves and leaves the input in order',()=>{
+ const before=L.items.map(p=>p.slug);
+ const x=E.screenPool(L.items,0),y=E.screenPool(L.items,Infinity);
+ assert.equal(x.screened.length-x.blocked.length,rows.length);
+ assert.equal(y.raw.length,x.raw.length);
+ assert.equal(y.screened.length,0);
+ assert.deepEqual(before,L.items.map(p=>p.slug));
+});
+test('Payout comparison tests all tiers separately from the plan assigned by grade',()=>{
+ const trials=rows.flatMap(r=>r.farm.ladder.map(a=>({r,t:a.base})));
+ assert.equal(trials.length,570);
+ for(const {r,t} of trials){
+   const reward=r.implied*.1*.7*t.C/(r.tvl+t.C);
+   assert.ok(Math.abs(t.bear-(reward*.4-t.cost))<1e-8);
+   assert.ok(Math.abs(t.lowNet-(reward*r.p10/r.implied-t.cost))<1e-8);
+ }
+ const survivors=trials.filter(x=>x.t.bear>=0);
+ assert.equal(survivors.length,1);
+ const [{r,t}]=survivors;
+ assert.deepEqual([t.C,Math.round(t.bear),r.farm.bestC,Math.round(r.farm.tier.bear),r.support],[10000,13,40000,-371,0]);
+ assert.ok(!r.warning&&rows.every(r=>r.farm.tier.bear<0));
+ assert.equal(trials.filter(x=>x.t.lowNet>=0).length,0);
+});
+
+test('screening uses typed evidence, independent of display wording and original order',()=>{
+ const canonical=E.screenPool(L.items,S.floor_usd);
+ const canonicalIds=list=>list.map(r=>r.slug).sort();
+ const reword=L.items.map(r=>({...r,whyNotRanked:r.whyNotRanked?'localized reason':''})).reverse();
+ const translated=E.screenPool(reword,S.floor_usd);
+ for(const key of Object.keys(canonical))
+  assert.deepEqual(canonicalIds(canonical[key]),canonicalIds(translated[key]));
+ assert.equal(canonical.large.filter(p=>p.custody).length,28);
+ const blocked=new Set(canonical.blocked.map(p=>p.slug));
+ assert.ok(B.every(p=>!blocked.has(p.slug)));
+ const retained=canonical.screened.filter(p=>!blocked.has(p.slug));
+ assert.equal(retained.filter(p=>p.onWatchlist).length,40);
+ assert.equal(retained.filter(p=>!p.onWatchlist).length,17);
+});
+
+test('each raw evidence field overrides watchlist membership, names and categories',()=>{
+ const ranked=new Set(B.map(p=>p.slug)),raw=new Map(S.protocols.map(p=>[p.slug,p]));
+ const recorded=L.items.filter(p=>p.lane==='TOKEN');
+ assert.equal(recorded.length,416);
+ for(const p of recorded){
+  const q=raw.get(p.slug);
+  assert.equal(p.symbol,q.symbol);
+  assert.equal(p.id,q.gecko_id);
+  assert.equal(p.whyNotRanked,[q.symbol,q.gecko_id,q.mcap_usd>0?E.fmtCompact(q.mcap_usd):'cap n/a'].filter(Boolean).join(' · '));
+  assert.ok(!ranked.has(p.slug));
+ }
+ const w=raw.get(S.watchlist[0]);
+ for(const extra of [{symbol:'EX'},{gecko_id:'sample-id'},{mcap_usd:1}]){
+  const [p]=E.classify({...S,protocols:[{...w,...extra}]});
+  assert.equal(p.lane,'TOKEN');
+  assert.ok(p.whyNotRanked);
+ }
+});
+
+const untrimmed=L.items.filter(p=>p.hasTok&&!p.infra&&p.mcap);
+test('both alternate valuations conserve the pooled family split at all three deposits',()=>{
+ const all=E.trainValue(untrimmed,'shrink'),plain=E.trainValue(priced,'noSector');
+ let profitable=0,stable=0,wideLoss=0,sectorLoss=0;
+ for(const r of rows){
+  const raw=B[r.rank-1];
+  const scenarios=[raw.wide_usd,raw.no_sector_usd];
+  assert.deepEqual(r.refits,scenarios);
+  const tvl=[r,...r.others].reduce((s,p)=>s+p.tvl,0);
+  for(const [j,f] of [all,plain].entries()){
+   const ref=E.whatIf({model:{fit:f}},r);
+   assert.equal(ref,scenarios[j]);
+   assert.ok(ref>0);
+   const parts=[r,...r.others];
+   const total=parts.reduce((v,p)=>v+rows.find(x=>x.slug===p.slug).refits[j],0);
+   assert.ok(Math.abs(total-ref*tvl/r.tvl)<=parts.length/2+tvl/r.tvl/2);
+   for(const {base:t} of r.farm.ladder){
+    const repriced=E.farmTier({...r,implied:ref},t.C);
+    assert.equal(repriced.cost,t.cost);
+    const manual=ref*.10*.70*t.C/(r.tvl+t.C)-(t.tradeCost+t.gasCost+t.carry+t.timeCost);
+    assert.ok(Math.abs(manual-repriced.base)<1e-8);
+    assert.ok(Math.abs(manual-(t.gross*ref/r.implied-t.cost))<1e-8);
+   }
+  }
+  const t=r.farm.tier;
+  if(t.base<=0)continue;
+  profitable++;
+  const [wide,plainNet]=scenarios.map(v=>v*.07*t.C/(r.tvl+t.C)-t.cost);
+  if(wide<0)wideLoss++;
+  if(plainNet<0)sectorLoss++;
+  if(wide>0&&plainNet>0)stable++;
+ }
+ assert.deepEqual({profitable,stable,wideLoss,sectorLoss},{profitable:96,stable:32,wideLoss:63,sectorLoss:6});
+});
+
+test('broad calibration includes omitted tails, strictly excludes the target and its family',()=>{
+ const {runs,band,hits}=L.model.audit;
+ const reserved=new Set(['project','protocol','finance','network','capital','digital','defi']);
+ const family=p=>p.stem.length>=3&&!reserved.has(p.stem)?p.stem:p.slug;
+ const without=(tr,p)=>tr.filter(q=>family(q)!==family(p));
+ const residual=(tr,p)=>Math.log(p.mcap)-E.trainValue(without(tr,p),'shrink',8).est(p);
+ const width=(train,sample)=>sample.map(p=>Math.abs(residual(train,p))).sort((a,b)=>a-b)[Math.floor(sample.length*.8)];
+ const targets=untrimmed.filter(p=>p.yrs!=null).sort((a,b)=>b.yrs-a.yrs).slice(25);
+ assert.deepEqual(runs.map(x=>x.slug),targets.map(x=>x.slug));
+ for(const [i,p] of targets.entries()){
+  const before=without(untrimmed,p).filter(q=>q.yrs!=null&&q.yrs>p.yrs);
+  const tr=before.filter(q=>q.mcap>=1e6&&q.mcap/q.tvl>=.02&&q.mcap/q.tvl<=20);
+  assert.equal(runs[i].e,residual(tr,p));
+  assert.equal(runs[i].w,width(tr,before));
+  assert.equal(runs[i].old,width(tr,tr));
+ }
+ assert.equal(band,width(priced,untrimmed));
+ assert.deepEqual([runs.length,hits('old'),hits('w')],[45,31,34]);
+ // Interval score on log cap penalizes both excessive width and uncovered errors.
+ const score=k=>runs.reduce((sum,r)=>sum+2*r[k]+10*Math.max(0,Math.abs(r.e)-r[k]),0)/runs.length;
+ assert.ok(score('w')<score('old'));
+ assert.ok(Math.abs(score('w')-7.2895)<.0001);
+ const outside=k=>Math.max(...runs.map(r=>Math.abs(r.e)-r[k]));
+ assert.ok(outside('w')<outside('old'));
+});
+
+test('multiplying the final case cap cannot change its own point estimate or either band',()=>{
+ const a=L.model.audit.runs.at(-1);
+ const edit=ps=>ps.map(p=>p.slug===a.slug?{...p,mcap:10*p.mcap}:p);
+ const b=E.transfer(edit(priced),edit(untrimmed)).runs.at(-1);
+ assert.equal(a.slug,b.slug);
+ assert.equal(a.old,b.old);
+ assert.equal(a.w,b.w);
+ assert.ok(Math.abs(b.e-a.e-Math.log(10))<1e-10);
+});
+
+test('zero and negative market caps never count as prices or erase token evidence',()=>{
+ const bad=S.protocols.filter(p=>p.mcap_usd!=null&&p.mcap_usd<=0);
+ assert.equal(bad.length,16);
+ for(const q of bad){
+  const p=L.items.find(r=>r.slug===q.slug);
+  assert.ok(q.symbol||q.gecko_id);
+  assert.equal(p.lane,'TOKEN');
+  assert.equal(p.mcap,null);
+  assert.match(p.whyNotRanked,/cap n\/a$/);
+  assert.ok(!untrimmed.includes(p));
+ }
+});

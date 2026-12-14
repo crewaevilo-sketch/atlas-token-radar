@@ -203,7 +203,11 @@ test('v3 screens by evidence even if a record is renamed or reordered', () => {
 });
 
 test('v3.4 regression snapshot covers values, intervals, warnings and complete farm plans', () => {
-  assert.equal(fp, '4d04ccd0');
-  const digest = createHash('sha256').update(JSON.stringify(board)).digest('hex');
+  const legacy = board.map(({wide_usd, no_sector_usd, ...row})=>row);
+  assert.equal(Engine.boardFingerprint(legacy), '4d04ccd0');
+  const digest = createHash('sha256').update(JSON.stringify(legacy)).digest('hex');
+  assert.equal(fp, '6dfd0e04');
+  assert.equal(createHash('sha256').update(JSON.stringify(board)).digest('hex'),
+    'd95d75cc8bbd0a23fd257edbbffb242b1985e77fe413596da3d9c8e3ea7560de');
   assert.equal(digest,'995d25a1973832a5af2c604741c2e8c3afd05756161b49fbc3680280121da249');
 });
